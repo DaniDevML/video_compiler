@@ -4,8 +4,8 @@
     Cloud storage with no cloud storage bill — your files live inside
     YouTube videos.
     <br />
-    v8: three levels per luma block instead of two, and a soundtrack that
-    carries your data.
+    Encrypted before upload, browsable as a file manager, with a Rust
+    compute core.
   </p>
 </p>
 
@@ -19,99 +19,71 @@
   <img src="https://img.shields.io/badge/crypto-AES--256--GCM-16A34A" alt="AES-256-GCM">
   <img src="https://img.shields.io/badge/pipeline-5%20GB%20verified%20locally-0E7490" alt="5 GB verified locally">
   <img src="https://img.shields.io/badge/v8-166%2C540%20B%2Fframe-7C3AED" alt="166,540 bytes per frame">
+  <img src="https://img.shields.io/badge/core-Rust-CE422B?logo=rust&logoColor=white" alt="Rust core">
   <img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="GPL-3.0 License">
 </p>
 
-**Contents** — [Branches](#branches) · [What each version can and cannot do](#what-each-version-can-and-cannot-do) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Usage](#usage) · [Technical specs](#technical-specs) · [Performance](#performance) · [The v5 format](#the-v5-format-and-why-v4-had-to-change) · [Parallel shards](#parallel-shards) · [v7: one link](#v7-one-link-not-many) · [The file explorer](#the-file-explorer) · [Encryption](#encryption) · [v8: more levels, and a working soundtrack](#v8-more-levels-per-block-and-a-soundtrack-that-carries-data) · [v8 vs v7](#v8-against-v7-measured) · [Tests](#tests) · [License](#license)
+**Contents** — [History](#one-branch-and-what-came-before) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Usage](#usage) · [Technical specs](#technical-specs) · [Performance](#performance) · [The v5 format](#the-v5-format-and-why-v4-had-to-change) · [Parallel shards](#parallel-shards) · [v7: one link](#v7-one-link-not-many) · [The file explorer](#the-file-explorer) · [Encryption](#encryption) · [v8](#v8-more-levels-per-block-and-a-soundtrack-that-carries-data) · [Benchmarks](#benchmarks-by-file-type-and-size) · [Rust core](#the-compute-core-is-rust) · [Tests](#tests) · [License](#license)
 
 ---
 
-## Branches
+## One branch, and what came before
 
-| branch | codec | what it adds |
-|---|:--:|---|
-| [`dev`](../../tree/dev) | v3 | the original single-video pipeline: C pixel engine, FSK audio header, web UI |
-| [`optimization-v2`](../../tree/optimization-v2) | v3 | identical in content to `dev`; kept only for history |
-| [`optimization-v3`](../../tree/optimization-v3) | v4 | the density experiment — 3 bpp on luma. Measured against real YouTube, it loses data |
-| [`v5-max-throughput`](../../tree/v5-max-throughput) | v5 | the first format chosen from real round trips, plus a native Reed-Solomon codec |
-| [`v6-parallel`](../../tree/v6-parallel) | v5 | sharding across concurrently uploaded videos, and a Windows executable |
-| [`v7-playlists`](../../tree/v7-playlists) | v5 | one playlist link per archive, a portable Docker image, faster archiving |
-| [`file_explorer`](../../tree/file_explorer) | v5 | a browsable file manager on top of v7, with encryption before upload |
-| **`v8-dense-audio`** (this one) | **v8** | 3 levels per luma block instead of 2, and payload carried in the audio track |
+Everything lives on `dev`. It carries the whole pipeline: the v5 frame
+format with the denser v8 profile selectable, sharding and playlists, the
+file explorer with encryption, Docker, and a Rust compute core.
 
-v5 through `file_explorer` share one frame format — a video encoded on
-any of them decodes on all of them, and what those branches add is
-everything *around* the format. `v8-dense-audio` is the first change to
-the format itself since v5; it writes a different header, and readers
-from v5 onward handle both.
+It did not start that way. The project ran as seven branches while the
+format was being worked out, and they were collapsed into `dev` with every
+one of them as a parent, so all 58 commits are still reachable and nothing
+was thrown away. Each old tip also keeps a tag:
 
-## What each version can and cannot do
+| tag | what it was |
+|---|---|
+| `archive/dev`, `archive/optimization-v2` | the v3 codec, never measured against YouTube |
+| `archive/optimization-v3` | the v4 density experiment, which lost data on the real service |
+| `archive/v5-max-throughput` | the first format chosen from real round trips |
+| `archive/v6-parallel` | sharding across concurrent uploads |
+| `archive/v7-playlists` | one playlist link, Docker |
+| `archive/file_explorer` | file manager, AES-256-GCM before upload |
+| `archive/v8-dense-audio` | 3 luma levels, payload in the audio track |
 
-The same table appears on every branch. This one is **`v8-dense-audio`**.
+```bash
+git log --oneline archive/optimization-v3     # the format that failed
+```
 
-| | `dev`<br>v3 | `optimization-v3`<br>v4 | `v5-max-`<br>`throughput` | `v6-parallel` | `v7-playlists` | `file_explorer` | `v8-dense-`<br>`audio` |
-|---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
-| Data per frame | 40,140 B | 64,200 B | 56,100 B | 56,100 B | 56,100 B | 56,100 B | 166,540 B |
-| Recovers a file that really went through YouTube | untested | **no** | yes | yes | yes | yes | probe only |
-| Verified byte-identical at 1 GB | no | no | yes | yes | yes | yes | local only |
-| Threaded, packed-bit pixel engine | no | no | yes | yes | yes | yes | **yes** |
-| Native C Reed-Solomon (32x decode) | no | no | yes | yes | yes | yes | **yes** |
-| Header in audio *and* description | no | no | yes | yes | yes | yes | **yes** |
-| Selectable density profiles | no | no | yes | yes | yes | yes | **yes** |
-| Archives larger than one video | no | no | no | yes | yes | yes | **yes** |
-| One link for a split archive | no | no | no | no | yes | yes | **yes** |
-| Windows executable | no | no | no | yes | yes | yes | **yes** |
-| Docker image | no | no | no | no | yes | yes | **yes** |
-| Browsable file manager | no | no | no | no | no | yes | **yes** |
-| Encryption before upload | no | no | no | no | no | yes | **yes** |
-| Level counts beyond powers of two | no | no | no | no | no | no | **yes** |
-| Payload carried in the audio track | no | no | no | no | no | no | **yes** |
+That history is worth keeping because the project's central lesson came out
+of it: **v4 passed every local test and lost its data on the real service.**
+Local simulation does not settle a format question here, and every format
+decision since has been made from a real upload.
 
-> "Verified byte-identical at 1 GB" means a single 1 GB video, uploaded to
-> YouTube and downloaded back. The **sharded** 1 GB path on `v6-parallel` and
-> later is not yet verified end to end — see *the error-correction margin*.
->
-> `v8-dense-audio` is the exception and is marked accordingly. Its *format*
-> was chosen from a real YouTube upload, which measured the error rate of
-> every level count directly, but a complete v8 file has not yet made the
-> round trip through the service. Its 1 GB and 3 GB round trips are local.
+## What it can and cannot do
 
-### What this branch can do
+**Can**
 
-- Everything [`file_explorer`](../../tree/file_explorer) does, plus the first
-  change to the frame format since v5.
-- **Carry 166,540 bytes per frame — 2.97x v7** — by writing *three* levels per
-  luma block where the format could previously only express powers of two.
-  Real YouTube measurement put the cliff between 2 levels (clean) and 4
-  (4.5e-02, unusable); 3 levels is clean at 2.7e-06 and was simply not
-  expressible before.
-- **Fit 3.78 GB in a single video** against v7's 1.27 GB, so a 3 GB archive is
-  one upload and one link rather than three.
-- **Compute faster than v7**: at 3 GB it encodes in 160 s against 216 and
-  decodes in 279 against 333, because a third of the frames means a third of
-  the per-frame work.
-- **Carry payload in the audio track**, which now covers the whole video
-  instead of falling silent after the header.
+- Store any file in YouTube videos and get it back byte-identical, verified
+  by real upload and download at 8 MB, 64 MB, 256 MB and 1 GB.
+- Carry 56,100 bytes per frame by default, or 166,540 with the v8 profile.
+- Encrypt before anything leaves the machine, so YouTube holds neither your
+  contents nor your filenames.
+- Present it all as a file manager that stores no file content locally — a
+  terabyte of files is a few hundred kilobytes of index.
+- Split across several videos on request and hand back one playlist link.
+- Run from one `.exe`, from source, or from a Docker image.
 
-### What it cannot do
+**Cannot**
 
-- **Match v7 on upload.** This is the important one. v8 puts **1.75x more
-  bytes on the wire** for the same file — 16.57 GB against 9.47 GB at 3 GB —
-  and upload dominates end-to-end time. It saves seconds of compute and costs
-  tens of minutes of transfer, so v7 remains the default and v8 is for when
-  video *count* is the constraint.
-- **Claim a real YouTube round trip yet.** The format was chosen from one, and
-  the error rate of every level count was measured against the live service.
-  A complete v8 file has not been uploaded and brought back; the 1 GB and 3 GB
-  round trips here are local. Given this project's history that distinction is
-  worth keeping sharp.
-- **Get much from the audio channel.** It carries about 0.013% of the coded
-  stream, and because v8's denser frames make videos shorter, v8 gets *less*
-  audio than v7 does for the same payload — 8,815 bytes against 27,520 on a
-  60 MB file. The two halves of v8 work against each other here.
-- **Treat the audio as free redundancy any more.** Those bytes are in no other
-  channel, so a stripped track is now data loss. The decoder raises rather
-  than returning a short archive, and `audio_payload=False` turns it off.
+- **Beat the upload.** Transfer dominates everything: a 3 GB archive is
+  roughly 3 minutes of local compute against an estimated 67 minutes of
+  upload. Nothing in the codec changes that.
+- **Guarantee a very large sharded upload.** The default profile normally
+  spends ~14% of its error-correction budget, and YouTube transcodes
+  individual videos inconsistently — in one four-shard 1 GB run, one shard
+  came back too damaged to repair. See *the error-correction margin*.
+- **Survive losing the audio track on v8**, where payload rides in it.
+- **Serve more than one person.** The index is unauthenticated and assumes
+  the localhost or private-network deployment the rest of the project does.
+- **Get around YouTube's daily upload allowance**, which counts videos.
 
 ## How It Works
 
@@ -233,9 +205,11 @@ python launcher.py
 
 1. Drop a file anywhere on the page, or click **Upload file**.
 2. Tick **Encrypt this file** if you want it sealed, and set a passphrase.
-3. Watch it encode and upload. When it finishes, it appears in the listing —
+3. Tick **Upload in parallel** to split it across several videos sent at
+   once, handed back as one playlist link. See *the parallel button* below.
+4. Watch it encode and upload. When it finishes, it appears in the listing —
    what is stored on this machine is the name, size and YouTube link.
-4. Click a file to open it. The first open fetches and decodes it, which takes
+5. Click a file to open it. The first open fetches and decodes it, which takes
    as long as a download takes; after that it is cached and instant.
 
 Folders, rename, move and search are ordinary metadata operations — moving a
@@ -243,14 +217,16 @@ gigabyte between folders is one `UPDATE`, not a copy.
 
 ### The raw codec tool (`/codec`)
 
-Unchanged from `v7-playlists`, for working with links directly.
+For working with links directly, without the file manager around them.
 
 #### Encode & Upload
 
 1. Drop any files or folders onto the drop zone.
 2. Optionally set a video title.
-3. Click **Encode & Upload to YouTube**.
-4. Copy the returned link. A split archive gives you a single playlist link that is all you need.
+3. Press **Parallel** if you want the archive split across concurrent
+   uploads rather than one video.
+4. Click **Encode & Upload to YouTube**.
+5. Copy the returned link. A split archive gives you a single playlist link that is all you need.
 
 #### Decode
 
@@ -258,6 +234,32 @@ Unchanged from `v7-playlists`, for working with links directly.
 2. Paste the link. One playlist link is enough for a split archive; otherwise paste every video URL, one per line.
 3. Click **Download & Decode**.
 4. Download the recovered files as a `.zip`.
+
+### The parallel button
+
+By default the number of videos follows the size: one video until the archive
+is big enough that concurrent uploads pay for themselves, and a mandatory
+split above what a single video can hold. The button overrides the first half
+of that.
+
+| button | what you get |
+|---|---|
+| off | one video, unless the archive is too large for one |
+| **on** | split across several videos, uploaded at once, returned as one playlist link |
+
+It is worth pressing because **upload is the bottleneck and a single HTTP
+stream does not saturate the link**: three concurrent uploads measured
+39.9 Mbit/s against 18.6 for one, which is the 2.14x this project quotes. It
+does nothing for local encode time — that is CPU-bound and already uses every
+core.
+
+Two things it will not do, both deliberate:
+
+- **It will not split a file too small to benefit.** Below 64 KiB per shard
+  the videos are mostly header and sync rows, so the request is declined and
+  the progress log says so rather than silently handing back one video.
+- **It cannot override a mandatory split.** A 2 GB archive is at least two
+  videos whatever the button says, because one video cannot hold it.
 
 > **Note:** YouTube takes 2–5 minutes to finish processing the 1080p version after upload. If decoding fails immediately after uploading, wait and try again.
 
@@ -271,7 +273,13 @@ video_compiler/
 ├── video_decoder.py    # H.264/AAC video → file pipeline
 ├── audio_codec.py      # FSK steganography encoder/decoder
 ├── youtube_api.py      # YouTube Data API v3 (OAuth, upload, download)
-├── native/
+├── core-rs/            # Rust compute core (preferred); cargo build --release
+│   └── src/
+│       ├── lib.rs      #   C ABI: the same symbols native/ exports
+│       ├── plane.rs    #   block modulation
+│       ├── rs.rs       #   Reed-Solomon over GF(2^8)
+│       └── gf.rs       #   field tables
+├── native/             # the C core it replaces, still buildable and testable
 │   ├── frame_ops.c     # C pixel encode/decode (hot path)
 │   ├── build.py        # Auto-detect compiler and build DLL/.so
 │   └── __init__.py     # ctypes loader with fallback detection
@@ -306,6 +314,7 @@ video_compiler/
 | Max per video | ~1.27 GB (YouTube 15-min cap); larger archives shard automatically |
 | Upload quantiser | constqp 44 (see *the quantiser cliff* below) |
 | Video encoder | H.264 via NVENC / QSV / AMF / libx264 (auto-detected) |
+| Compute core | Rust (`core-rs/`, rayon) with the C core as a drop-in alternative |
 
 ---
 
@@ -1166,6 +1175,132 @@ not a commitment: videos of both formats decode with the same reader.
 
 ---
 
+# Benchmarks by file type and size
+
+Everything below is measured on this machine with the Rust core, at the
+default v5 profile (56,100 bytes/frame), and every row is a
+full local round trip verified byte-identical by SHA-256. No upload is
+included; see *v8 against v7* for the transfer side.
+
+```bash
+python bench/bench_matrix.py
+```
+
+## By file type
+
+Every file is a genuine file of its type — actual JPEG and H.264 produced by
+ffmpeg, an actual zip, actual text — not random bytes with the extension
+changed. A JPEG is incompressible *because it is a JPEG*, and that is the
+thing worth measuring.
+
+| type | payload | archive | video | expansion | encode / decode | result |
+|---|---|---|---|---|---|---|
+| binary (random) | 64 MB | 1.000x | 202 MB | **3.16x** | 6.5 s / 7.4 s | identical |
+| text / log | 64 MB | 0.246x | 50 MB | **0.78x** | 1.5 s / 2.3 s | identical |
+| csv | 64 MB | 0.339x | 68 MB | **1.07x** | 1.8 s / 3.0 s | identical |
+| json | 64 MB | 0.135x | 27 MB | **0.43x** | 0.9 s / 1.5 s | identical |
+| jpeg | 90 MB | 1.000x | 283 MB | **3.16x** | 6.6 s / 10.0 s | identical |
+| mp4 (h.264) | 94 MB | 1.000x | 295 MB | **3.16x** | 6.8 s / 10.2 s | identical |
+| zip | 68 MB | 1.000x | 216 MB | **3.16x** | 5.1 s / 7.7 s | identical |
+| many small files | 64 MB | 1.063x | 208 MB | **3.24x** | 5.0 s / 8.8 s | identical |
+
+> Payload sizes differ between types because the generators build whole
+> units — a JPEG is a whole number of JPEGs. The measured size is what is
+> reported, not the size that was aimed at.
+
+**The type matters more than the size.** The archive stage gzips only when
+sampling says it will help, so the same 64 MB of input can
+become anything from 0.43x to
+3.24x of video.
+
+**Compressible input produces a video smaller than the original file.**
+JSON at 0.43x and text at 0.78x both
+come out smaller than they went in: gzip shrinks them by more than the codec
+then expands them. Storing a log file this way costs *less* upload than the
+file itself.
+
+**Anything already compressed lands on the same number.** JPEG, H.264 and
+zip all measure 3.16x — identical to random bytes,
+because to this codec that is exactly what they are. There is no point
+hoping for better on media files; 3.16x is the real
+figure to plan with.
+
+**Many small files cost 6.3% in tar
+headers.** Many small files came to
+1.063x of the payload before encoding and
+3.24x after — the overhead is the archive format, not
+the codec.
+
+## By size
+
+Incompressible binary, the worst case and the one that scales linearly.
+
+| payload | video | expansion | encode | decode | result |
+|---|---|---|---|---|---|
+| 10 MB | 32 MB | 3.16x | 2.5 s (4.0 MB/s) | 1.4 s (7.1 MB/s) | identical |
+| 100 MB | 316 MB | 3.16x | 7.3 s (13.8 MB/s) | 10.8 s (9.3 MB/s) | identical |
+| 1.00 GB | 3.15 GB | 3.15x | 64.8 s (15.4 MB/s) | 99.2 s (10.1 MB/s) | identical |
+| 3.00 GB | 9.47 GB | 3.16x | 209.3 s (14.3 MB/s) | 322.4 s (9.3 MB/s) | identical |
+
+---
+
+# The compute core is Rust
+
+`core-rs/` is a cdylib exporting the same C ABI as the C it replaces — block
+modulation (packed, base-N, byte-per-bit), sync scoring, and Reed-Solomon
+over GF(2^8) — using rayon where the C used OpenMP. The loader prefers it,
+and `VIDCOMPILER_CORE=c` or `=rust` pins either one.
+
+```bash
+cd core-rs && cargo build --release
+python bench/bench_core.py
+```
+
+**Correctness before speed.** Every kernel produces byte-identical output in
+both cores, checked before any timing is reported, and all 15 suites pass
+against Rust — including the pixel engine's pixel-for-pixel comparison with
+an independent NumPy model and the Reed-Solomon comparison with `galois`.
+
+| kernel | C | Rust | speedup |
+|---|---|---|---|
+| RS decode 20k chunks | 68.8 ms | 60.0 ms | **1.15x** |
+| RS encode 20k chunks | 27.3 ms | 25.1 ms | **1.09x** |
+| encode base-3 (v8) | 22.4 ms | 20.8 ms | **1.08x** |
+| decode base-3 (v8) | 25.0 ms | 24.8 ms | **1.01x** |
+| decode packed (v5) | 39.5 ms | 40.3 ms | **0.98x** |
+| check_sync 24 frames | 20.2 ms | 20.7 ms | **0.98x** |
+| encode packed (v5) | 44.5 ms | 45.8 ms | **0.97x** |
+
+## What that means, honestly
+
+Rust is ahead on Reed-Solomon (1.15x on
+RS decode 20k chunks) and level with the C everywhere else — the slowest row is
+encode packed (v5) at 0.97x. This is not a transformation,
+and claiming one would be false.
+
+Two reasons it was never going to be. The C was already good: threaded,
+operating on packed bits, with hand-rolled 64-bit fills. And the pixel
+kernels are memory-bandwidth-bound — they fill and read 3 MB frames, so the
+limit is the memory bus, not the instructions. Reed-Solomon is the one piece
+that is genuinely compute-bound, and that is exactly where the gain shows up.
+
+The first Rust build was 5-9% *behind* on the pixel path. Slicing a row at a
+time in `block_mean` instead of indexing per pixel closed the gap: one bounds
+check per row rather than one per pixel, across 128,640 calls per luma frame.
+
+## What is not in Rust, and why
+
+The HTTP server, the YouTube client, the job plumbing and the file explorer
+are still Python. That is a measurement, not an omission: **a 3 GB round trip
+spends roughly 3 minutes in local compute against an estimated 67 minutes of
+upload**, and most of that compute is ffmpeg — a subprocess that does not care
+what language invoked it. Rewriting the orchestration would optimise a few
+percent of a few percent.
+
+If the upload were not the bottleneck this calculus would change. It is.
+
+---
+
 # Tests
 
 ```bash
@@ -1186,6 +1321,9 @@ python bench/run_all.py
 | `test_library.py` | Name collisions, folder cycles, cascading deletes, breadcrumbs; and that no row holds file content |
 | `test_explorer_api.py` | Every HTTP route, chiefly the refusals — serving an unfetched file, a missing id, a folder as a file, a fetch with no passphrase or the wrong one |
 | `test_explorer_e2e.py` | File → archive → encrypt → video → decrypt → file, byte-identical, including across three shards; and that neither the contents nor the filename appear in the uploaded bytes |
+| `test_basen.py` | The base-N block codec: round trips at every level count, agreement with a NumPy model, bounded error amplification, and safe truncation of an over-range group |
+| `test_v8.py` | The v8 format end to end, including that a stripped audio track is reported rather than silently producing a short archive |
+| `test_parallel.py` | The parallel button: a forced split really produces several videos and a playlist, a file too small to split says so, and a mandatory split cannot be overridden |
 
 Two heavier runs sit outside `run_all.py`, because they take minutes rather than seconds:
 
@@ -1193,8 +1331,11 @@ Two heavier runs sit outside `run_all.py`, because they take minutes rather than
 |---|---|
 | `bench/test_explorer_sizes.py` | The explorer over real HTTP at 1 MB - 1 GB: upload, index, playlist, fetch, decrypt, download, SHA-256 |
 | `bench/bench_sizes.py` | The scaling sweep above, 10 MB - 5 GB, verifying every round trip |
+| `bench/bench_matrix.py` | File types and sizes, every row a verified round trip |
+| `bench/bench_core.py` | Rust core against C core, correctness first then timing |
+| `bench/probe_levels.py` | Uploads one ladder video to measure which level counts survive |
 
-All twelve suites pass on this branch.
+All fifteen suites pass, against both the Rust and the C core.
 
 The benchmark and sweep scripts (`bench_*.py`, `sweep_*.py`, `diag_*.py`,
 `profile_*.py`) are separate from the tests and reproduce every number in this
@@ -1220,7 +1361,7 @@ README.
 
 This branch adds no format change of its own — the file explorer and its
 encryption sit entirely above the codec, which is why a file stored here
-decodes on `v5-max-throughput` too (given the passphrase).
+decodes with any build from v5 onward (given the passphrase).
 
 v5 carries 13% fewer bytes per frame than v4 and is the first version that
 actually round-trips through the service. `PROFILE_DENSE` carries 128,880 B per
