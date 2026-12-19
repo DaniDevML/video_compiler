@@ -1,0 +1,21 @@
+[package]
+name    = "vidcompiler_core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Pixel and Reed-Solomon core for VidCompiler, as a C ABI library."
+license = "GPL-3.0-or-later"
+
+[lib]
+name       = "vidcompiler_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+rayon = "1.10.0"
+
+[profile.release]
+opt-level     = 3
+lto           = "fat"
+codegen-units = 1
+panic         = "abort"
+strip         = true

@@ -15,15 +15,51 @@ import sys
 import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_LIB_NAME = 'frame_ops.dll' if sys.platform == 'win32' else 'frame_ops.so'
 
-# A frozen build unpacks data files to a temporary directory, so the library
-# sits beside the unpacked package rather than next to this source file.
-_SEARCH = [os.path.join(_HERE, _LIB_NAME)]
-if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
-    _SEARCH.insert(0, os.path.join(sys._MEIPASS, 'native', _LIB_NAME))
-    _SEARCH.insert(1, os.path.join(sys._MEIPASS, _LIB_NAME))
-_LIB_PATH = next((c for c in _SEARCH if os.path.exists(c)), _SEARCH[0])
+# Two interchangeable cores. Both export the same C ABI, so which one is
+# loaded is invisible above this module -- the only visible difference is
+# CORE_NAME, and the speed.
+#
+#   vidcompiler_core   Rust (core-rs/), rayon for parallelism
+#   frame_ops          C (native/*.c), OpenMP for parallelism
+#
+# Rust is preferred when present. Set VIDCOMPILER_CORE=c or =rust to pin one,
+# which is what bench/bench_core.py uses to measure them against each other.
+_EXT = '.dll' if sys.platform == 'win32' else '.so'
+_RUST_NAME = 'vidcompiler_core' + _EXT
+_C_NAME = 'frame_ops' + _EXT
+
+
+def _candidates(name):
+    out = [os.path.join(_HERE, name)]
+    # Built in place by cargo, which keeps its artifacts out of the package.
+    out.append(os.path.join(os.path.dirname(os.path.dirname(_HERE)),
+                            'rust-target', 'release', name))
+    out.append(os.path.join(os.path.dirname(_HERE), 'core-rs', 'target',
+                            'release', name))
+    if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+        out.insert(0, os.path.join(sys._MEIPASS, 'native', name))
+        out.insert(1, os.path.join(sys._MEIPASS, name))
+    return out
+
+
+_PREF = (os.environ.get('VIDCOMPILER_CORE') or '').strip().lower()
+if _PREF == 'c':
+    _ORDER = [_C_NAME]
+elif _PREF == 'rust':
+    _ORDER = [_RUST_NAME]
+else:
+    _ORDER = [_RUST_NAME, _C_NAME]
+
+_LIB_PATH = None
+for _n in _ORDER:
+    _LIB_PATH = next((c for c in _candidates(_n) if os.path.exists(c)), None)
+    if _LIB_PATH:
+        break
+if _LIB_PATH is None:
+    _LIB_PATH = os.path.join(_HERE, _C_NAME)
+
+_LIB_NAME = os.path.basename(_LIB_PATH)
 
 _lib = None
 
@@ -200,6 +236,15 @@ def _load():
 
 _load()
 NATIVE_AVAILABLE = _lib is not None
+
+# Which implementation answered. core_is_rust() exists only in the Rust build,
+# so this is read from the library rather than inferred from the filename.
+if NATIVE_AVAILABLE and hasattr(_lib, 'core_is_rust'):
+    _lib.core_is_rust.restype = ctypes.c_int
+    _lib.core_is_rust.argtypes = []
+    CORE_NAME = 'rust' if _lib.core_is_rust() else 'c'
+else:
+    CORE_NAME = 'c' if NATIVE_AVAILABLE else 'none'
 PACKED_AVAILABLE = NATIVE_AVAILABLE and hasattr(_lib, 'encode_plane_packed')
 RS_AVAILABLE     = NATIVE_AVAILABLE and hasattr(_lib, 'rs_decode_batch')
 BASEN_AVAILABLE  = NATIVE_AVAILABLE and hasattr(_lib, 'encode_plane_basen')

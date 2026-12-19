@@ -74,7 +74,11 @@ def _rs_warmup():
     _RS.decode(_GF(np.zeros((1, 255), dtype=int)))
 
 
-_t.Thread(target=_rs_warmup, daemon=True).start()
+# See the matching note in video_encoder.py: with the native decoder present
+# this warms a path nothing calls, on a numba LLVM JIT that has been observed
+# aborting the process from a daemon thread.
+if not RS_AVAILABLE:
+    _t.Thread(target=_rs_warmup, daemon=True).start()
 
 
 _RS_WORKERS = min(12, (os.cpu_count() or 4))

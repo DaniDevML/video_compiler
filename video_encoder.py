@@ -55,7 +55,15 @@ def _rs_warmup():
     _RS.encode(dummy)
 
 
-threading.Thread(target=_rs_warmup, daemon=True).start()
+# Only worth warming the galois path when something will actually use it.
+# With the native encoder present galois is dead code, and warming it is not
+# merely wasted work: the warm-up runs numba's LLVM JIT on a background
+# thread, and that JIT was seen to abort the whole process
+# ("UNREACHABLE executed at ...llvm/lib/IR/Value.cpp") *after* a test run had
+# already passed. A crash in a daemon thread takes the interpreter with it,
+# so a fallback nobody calls could fail an upload that had succeeded.
+if not RS_AVAILABLE:
+    threading.Thread(target=_rs_warmup, daemon=True).start()
 
 
 _RS_WORKERS = min(12, (os.cpu_count() or 4))

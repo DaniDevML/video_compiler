@@ -68,3 +68,7 @@ library.db
 library.db-wal
 library.db-shm
 .cache/
+
+# Rust core build artifacts (CARGO_TARGET_DIR is set outside the tree)
+core-rs/target/
+rust-target/
