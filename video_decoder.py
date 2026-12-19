@@ -145,11 +145,22 @@ def rs_decode(data: bytes, original_size: int, nroots: int = NROOTS) -> bytes:
             # health signal for a channel we do not control -- a video that
             # decodes fine but needed 30% of its blocks repaired is close to
             # the edge, and that is invisible from success alone.
+            # The histogram, not just the mean, is what decides how much
+            # parity this channel actually needs. A mean of 1.28 symbols with
+            # a capacity of 20 looks like enormous headroom right up until a
+            # single chunk in the tail exceeds it, which is exactly how a
+            # 1 GB shard was lost. hist[i] counts chunks that needed i
+            # symbols repaired.
+            hist = np.bincount(status[status >= 0], minlength=nroots // 2 + 1)
             LAST_CORRECTION_STATS.update(
                 chunks=int(len(status)),
                 repaired=int(np.count_nonzero(status > 0)),
                 symbols=int(status[status > 0].sum()) if len(status) else 0,
                 failed=int(np.count_nonzero(status < 0)),
+                nroots=int(nroots),
+                capacity=int(nroots // 2),
+                worst=int(status.max()) if len(status) else 0,
+                hist=hist.tolist(),
             )
             n_bad = int(np.count_nonzero(status < 0))
             if n_bad:

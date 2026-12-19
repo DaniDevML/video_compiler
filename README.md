@@ -538,7 +538,7 @@ galois remains the fallback when the C library is unavailable.
 
 ---
 
-# The v5 format, and why v4 had to change
+# How the frame format was chosen
 
 **The v4 format did not survive YouTube.** A real 8 MB round trip failed its
 integrity check after error correction. This was not a marginal failure: the
@@ -714,7 +714,7 @@ header — not throughput.
 
 ---
 
-# v7: one link, not many
+# One link, not many
 
 An archive split across several videos used to leave you holding a list of
 URLs, **every one of which is required** — lose one and the archive is gone.
@@ -935,76 +935,7 @@ not grow with file size.
 
 ---
 
-# Scaling: 10 MB to 5 GB, measured
-
-Nine round trips through the explorer's full pipeline — tar, AES-256-GCM,
-Reed-Solomon, YUV frames, H.264, and all of it backwards. **Every one verified
-byte-identical by SHA-256.** Reproduce with:
-
-```bash
-python bench/bench_sizes.py
-```
-
-<p align="center">
-  <img src="static/size_sweep.png" alt="Encode and decode time by payload size, 10 MB to 5 GB" width="100%">
-</p>
-
-| payload | video | encode | decode | enc MB/s | dec MB/s | videos | result |
-|---|---|---|---|---|---|---|---|
-| 10 MB | 32 MB | 1.4 s | 1.7 s | 7.2 | 6.0 | 1 | identical |
-| 25 MB | 79 MB | 2.4 s | 3.3 s | 10.2 | 7.6 | 1 | identical |
-| 50 MB | 158 MB | 4.4 s | 6.2 s | 11.4 | 8.1 | 1 | identical |
-| 100 MB | 316 MB | 8.2 s | 10.7 s | 12.2 | 9.3 | 2 | identical |
-| 250 MB | 789 MB | 20.0 s | 25.2 s | 12.5 | 9.9 | 2 | identical |
-| 500 MB | 1.58 GB | 40.2 s | 50.9 s | 12.5 | 9.8 | 2 | identical |
-| 1 GB | 3.16 GB | 81.6 s | 102.9 s | 12.3 | 9.7 | 4 | identical |
-| 2 GB | 6.31 GB | 155.9 s | 204.9 s | 12.8 | 9.8 | 4 | identical |
-| 5 GB | 15.77 GB | 367.4 s | 512.4 s | 13.6 | 9.8 | 4 | identical |
-
-> **Local compute only.** No network transfer is included. Upload is by far the
-> largest term at any real size — a gigabyte to YouTube measured 1441 s against
-> these 82 s of encoding — and the daily quota makes a 5 GB upload sweep
-> impossible. These numbers answer "how long does my machine take", not "how
-> long until my file is on YouTube". For the network path see
-> *Real YouTube round trips* above.
-
-Payloads are incompressible random data, encrypted. That is the worst case for
-the archive stage and the densest possible input to the frame encoder, and it
-is what the explorer actually sees, since encryption makes everything
-incompressible before it reaches the codec.
-
-## What the measurements show
-
-**The pipeline is linear.** Encode holds 12–13 MB/s and decode 9.8 MB/s from
-100 MB all the way to 5 GB — a 50x range in which throughput moves by under
-10%. The curve tracks the linear reference on the log-log plot with no knee.
-Sharding does not disturb it either: 1, 2 and 4 videos all sit on the same
-line.
-
-**Decode is consistently ~1.4x slower than encode**, and the stage breakdown
-says why: it is not the error correction and not the cryptography. Encryption
-costs about 1% of encode time (AES-NI runs at multiple GB/s); tar and untar are
-smaller still. Essentially all of both bars is H.264 plus the pixel codec plus
-Reed-Solomon, and decode carries the extra work of *finding* and repairing
-errors rather than just adding parity.
-
-**Small payloads are dominated by fixed costs.** 10 MB runs at 7.2 MB/s
-against 13.6 MB/s at 5 GB — ffmpeg startup and per-video overhead that a large
-payload amortises away. The benchmark runs an unrecorded warm-up pass first,
-so this is genuine per-video overhead and not JIT compilation.
-
-**5 GB works, and it is close to a real ceiling.** It produced 15.77 GB of
-video across 4 videos in 6.1 minutes, and read it back in 8.5. The limit is
-memory, not time: the pipeline holds whole archives in RAM as `bytes`, so a
-5 GB payload peaks around 15 GB during decode (recovered ciphertext, then
-plaintext archive, then extraction). It completed on a 32 GB machine with
-~19 GB free. On 16 GB it would not, and `bench_sizes.py` records a
-`MemoryError` as a result rather than hiding it. Streaming the archive through
-a temporary file instead of a `bytes` object is the fix, and it is not done.
-
----
-
-# v8: more levels per block, and a soundtrack that carries data
+# The max-density profile, and payload in the audio track
 
 Two changes, both aimed at getting more out of the same video.
 
@@ -1096,82 +1027,12 @@ nowhere else. A track that YouTube strips or mangles takes real data with it.
 
 The decoder is built to be loud about that rather than quietly returning a
 short archive: if the header says bytes are in the track and the track cannot
-be read, it raises and names the reason. `bench/test_v8.py` strips the audio
+be read, it raises and names the reason. `bench/test_max_profile.py` strips the audio
 from a finished video and requires the error.
 
 It is a switch. `audio_payload=False` restores the v7 behaviour, and
 `AUDIO_PAYLOAD_DEFAULT` turns it off globally. Given it buys 0.013% and makes
 a redundant channel load-bearing, that switch exists for a reason.
-
----
-
-# v8 against v7, measured
-
-Both formats run through the real encoder and decoder on the same payloads,
-up to 3 GB. **All eight round trips came back byte-identical.**
-
-```bash
-python bench/bench_v8_vs_v7.py
-```
-
-<p align="center">
-  <img src="static/v8_vs_v7.png" alt="v8 against v7 at 10 MB to 3 GB" width="100%">
-</p>
-
-| payload | format | B/frame | video | expansion | encode | decode | videos | est. upload | result |
-|---|---|---|---|---|---|---|---|---|---|
-| 10 MB | **v7** | 56,100 | 32 MB | 3.16x | 1.2 s | 1.5 s | 1 | 0.2 min | identical |
-| 10 MB | **v8** | 166,540 | 55 MB | 5.52x | 0.9 s | 1.3 s | 1 | 0.4 min | identical |
-| 100 MB | **v7** | 56,100 | 316 MB | 3.16x | 6.4 s | 11.3 s | 1 | 2.2 min | identical |
-| 100 MB | **v8** | 166,540 | 552 MB | 5.52x | 5.6 s | 7.5 s | 1 | 3.9 min | identical |
-| 1 GB | **v7** | 56,100 | 3.15 GB | 3.15x | 71.5 s | 106.5 s | 1 | 22.4 min | identical |
-| 1 GB | **v8** | 166,540 | 5.52 GB | 5.52x | 53.0 s | 78.8 s | 1 | 39.2 min | identical |
-| 3 GB | **v7** | 56,100 | 9.47 GB | 3.16x | 216.0 s | 333.1 s | 3 | 67.1 min | identical |
-| 3 GB | **v8** | 166,540 | 16.57 GB | 5.52x | 159.5 s | 278.6 s | 1 | 117.5 min | identical |
-
-> Compute is measured. **Upload time is an estimate** — measured video bytes at
-> 18.8 Mbit/s, the rate `bench/bench_youtube.py` measured against the live
-> service on its 1 GB run. It is in the table because it is the term that
-> decides end-to-end time, and leaving it out would flatter v8.
-
-## What it shows
-
-**v8 is faster to compute.** At 3 GB it encodes 26% faster
-(160 s against 216 s) and decodes
-16% faster (279 s against 333 s).
-That is not a cleverer codec — it is that 2.97x the payload per frame means
-roughly a third of the frames, and per-frame work is what both ends spend
-their time on.
-
-**v8 puts 1.75x more on the wire.** 16.57 GB against
-9.47 GB for the same 3 GB. 2x2 blocks are close to the
-worst thing a video codec can be asked to represent, and three luma levels do
-not pay for themselves in H.264 terms even though they carry more bits.
-
-**So end to end, v8 is slower**, and by more than the compute saves:
-roughly 125 minutes against 76 for 3 GB once the estimated
-upload is included. The saving is seconds; the cost is tens of minutes.
-
-**But v8 needs one upload where v7 needs three.** Its per-video ceiling is
-3.78 GB against 1.27 GB, so a 3 GB archive is a single video and a single
-link rather than a playlist of three. That also removes the failure mode v6
-found the hard way, where one shard of four is transcoded harder than its
-siblings and lost.
-
-## So which one
-
-Keep **v7** unless you have a reason not to. It is the default, and for
-straightforward "put this file somewhere and get it back" it moves fewer bytes
-and finishes sooner.
-
-Reach for **v8** when the video *count* is what constrains you:
-
-- a file between 1.27 GB and 3.78 GB that you want in one video
-- staying under YouTube's daily upload allowance, which counts videos
-- avoiding multi-shard reassembly, and the per-video variance that comes with it
-
-The frame format is recorded in the header, so this is a per-upload choice and
-not a commitment: videos of both formats decode with the same reader.
 
 ---
 
@@ -1301,6 +1162,126 @@ If the upload were not the bottleneck this calculus would change. It is.
 
 ---
 
+# Where the remaining capacity is, and what it costs
+
+Four directions were measured rather than argued about. Two are worth having,
+one is a dead end, and one is a trade not worth taking.
+
+## Error correction is the largest single lever
+
+Reed-Solomon parity is a direct tax: RS(255, 255-r) spends r/255 of every
+uploaded byte. The default r=40 costs **15.7%**, and handing some back is
+worth more than any density change measured on this project.
+
+```bash
+python bench/bench_ecc.py
+```
+
+| parity | overhead | coded bytes | frames | video | payload per uploaded byte | round trip |
+|---|---|---|---|---|---|---|
+| 40 | 15.7% | 28,468,200 | 508 | 75.7 MB | **1.000x** | identical |
+| 20 | 7.8% | 26,045,445 | 465 | 69.3 MB | **1.093x** | identical |
+| 10 | 3.9% | 24,982,350 | 446 | 66.5 MB | **1.139x** | identical |
+| 6 | 2.4% | 24,580,980 | 439 | 65.4 MB | **1.158x** | identical |
+
+Dropping r=40 to r=10 is **13.9% more file for the same upload** (1.139x),
+and every setting round-trips byte-identically. The format already
+records the parity in its header, so this is a per-archive choice and old
+videos keep decoding.
+
+**The default is not changed, and that is the point of the section.** What is
+missing is not the gain, which is measured above, but the risk, which cannot
+be measured locally. Two things are known about this channel and they say
+opposite-looking things:
+
+- an 8 MB round trip repaired 13.7% of its blocks, averaging 1.28 symbols
+  against a capacity of 20 — which looks like enormous headroom
+- one shard of a four-shard 1 GB upload came back with 533,893 of 1,248,917
+  blocks beyond repair
+
+The mean says there is room to spare; the variance between videos says
+otherwise, and it is the variance that loses files. Cutting parity on the
+strength of the mean is the same reasoning that cost this project its v4
+format. The decoder now records the full correction histogram, not just the
+mean, so the question can be settled with evidence:
+`bench/bench_ecc.py --risk stats.json`.
+
+## A GPU is worth about 3.6x on the pixel stage
+
+The pixel stage is embarrassingly parallel, so a GPU should help; it is also
+memory-bound and the frames must come back across PCIe to reach ffmpeg, so it
+might not. Measured, with the transfer counted:
+
+```bash
+python bench/bench_cuda.py
+```
+
+| | time | |
+|---|---|---|
+| CPU (rust core, 12 threads) | 30.3 ms | |
+| GPU (NVIDIA GeForce GTX 1060 6GB) | 8.4 ms | **3.61x** |
+| of which copy back to host | 3.9 ms | 12.7 GB/s |
+
+The output matches the CPU pixel for pixel. The first attempt measured
+**1.06x** — nothing — because `copy_to_host()` on pageable memory ran at
+4.0 GB/s through a driver bounce buffer. Staging through a page-locked buffer
+took the same copy to 12.7 GB/s and the speedup to 3.61x. Nearly half the
+remaining GPU time is still that copy, and it cannot be avoided while ffmpeg
+runs on the host.
+
+This is measured as a prototype kernel, not wired into the pipeline: the
+benchmark covers the luma plane of the encode path. Finishing it means the
+chroma planes, the decode direction, the base-N path, and pinned buffers
+throughout.
+
+## QAM can carry more audio, and should not
+
+The audio track uses 4-FSK. A denser constellation carries more per symbol,
+so 16-QAM was measured against it through a real AAC round trip:
+
+| scheme | symbols/s | carrier | raw bits/s | error rate | |
+|---|---|---|---|---|---|
+| 4-FSK | 3,150 | — | 6,300 | 0.00e+00 | usable |
+| 4-QAM | 3,000 | 3000 | 6,000 | 0.00e+00 | usable |
+| 4-QAM | 3,000 | 6000 | 6,000 | 0.00e+00 | usable |
+| 16-QAM | 3,000 | 3000 | 12,000 | 2.08e-04 | usable |
+| 16-QAM | 1,500 | 6000 | 6,000 | 0.00e+00 | usable |
+| 16-QAM | 3,000 | 6000 | 12,000 | 5.83e-04 | usable |
+
+16-QAM does reach **12,000 raw bits/s against 4-FSK's 6,300** — 1.9x — and
+that contradicts the expectation that a perceptual codec would destroy the
+amplitude and phase structure QAM depends on. At AAC 128k it survives.
+
+It still should not be used. At 96k the same setting fails outright
+(1.25e-02) where 4-FSK is still perfect, so the margin is thin and depends on
+a bitrate the uploader does not control — YouTube re-encodes the audio itself.
+And the prize is small: the audio track is **0.013%** of total capacity, so
+doubling it buys 0.012% more throughput in exchange for a channel that breaks
+when the bitrate drops.
+
+## There is no alpha channel to use
+
+An alpha plane would be a fourth sub-channel, which is an appealing idea and
+is not available. Neither encoder in the upload path accepts an
+alpha-capable pixel format:
+
+```
+libx264     yuv420p yuvj420p yuv422p yuv444p nv12 nv16 nv21 yuv420p10le ... gray
+h264_nvenc  yuv420p nv12 p010le yuv444p p016le yuv444p16le bgr0 rgb0 cuda
+```
+
+`bgr0` and `rgb0` carry a padding byte, not alpha, and are converted to YUV
+before encoding regardless. H.264 as YouTube delivers it is opaque 4:2:0, and
+the same applies to the VP9 and AV1 renditions.
+
+The neighbouring idea has the same answer for a different reason: `yuv444p`
+*is* supported and would quadruple the chroma sample count. YouTube
+transcodes every upload to 4:2:0, so that extra chroma resolution would be
+discarded before anyone could read it. The format uses 4:2:0 because that is
+what survives, which is also why the chroma planes here are 960x540.
+
+---
+
 # Tests
 
 ```bash
@@ -1316,13 +1297,12 @@ python bench/run_all.py
 | `test_sidecar.py` | Description header round-trips; malformed input never raises; decoding identical with, without, and with a corrupt sidecar |
 | `test_audio.py` | Exact recovery through real AAC at 128/96/64 kbps, across RS chunk boundaries |
 | `test_audio_fallback.py` | Header recoverable from the audio track alone |
-| `test_compat.py` | Videos encoded by the previous release still decode byte-identically |
 | `test_crypto.py` | Round trips at every chunk boundary, and rejection of the wrong passphrase, a flipped bit, a weakened KDF parameter, truncation, reordering, duplication, and a chunk spliced from another file under the same key |
 | `test_library.py` | Name collisions, folder cycles, cascading deletes, breadcrumbs; and that no row holds file content |
 | `test_explorer_api.py` | Every HTTP route, chiefly the refusals — serving an unfetched file, a missing id, a folder as a file, a fetch with no passphrase or the wrong one |
 | `test_explorer_e2e.py` | File → archive → encrypt → video → decrypt → file, byte-identical, including across three shards; and that neither the contents nor the filename appear in the uploaded bytes |
 | `test_basen.py` | The base-N block codec: round trips at every level count, agreement with a NumPy model, bounded error amplification, and safe truncation of an over-range group |
-| `test_v8.py` | The v8 format end to end, including that a stripped audio track is reported rather than silently producing a short archive |
+| `test_max_profile.py` | The max-density profile end to end, including that a stripped audio track is reported rather than silently producing a short archive |
 | `test_parallel.py` | The parallel button: a forced split really produces several videos and a playlist, a file too small to split says so, and a mandatory split cannot be overridden |
 
 Two heavier runs sit outside `run_all.py`, because they take minutes rather than seconds:
@@ -1330,8 +1310,11 @@ Two heavier runs sit outside `run_all.py`, because they take minutes rather than
 | run | covers |
 |---|---|
 | `bench/test_explorer_sizes.py` | The explorer over real HTTP at 1 MB - 1 GB: upload, index, playlist, fetch, decrypt, download, SHA-256 |
-| `bench/bench_sizes.py` | The scaling sweep above, 10 MB - 5 GB, verifying every round trip |
 | `bench/bench_matrix.py` | File types and sizes, every row a verified round trip |
+| `bench/bench_ecc.py` | Payload gained at each parity setting, each verified byte-identical |
+| `bench/bench_cuda.py` | The pixel kernel on the GPU against the CPU core, transfers counted |
+| `bench/bench_audio_qam.py` | QAM against FSK through a real AAC round trip |
+| `bench/bench_profiles.py` | The standard profile against the max-density one, end to end |
 | `bench/bench_core.py` | Rust core against C core, correctness first then timing |
 | `bench/probe_levels.py` | Uploads one ladder video to measure which level counts survive |
 

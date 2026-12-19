@@ -1,0 +1,150 @@
+{
+  "seconds": 8.0,
+  "sample_rate": 44100,
+  "rows": [
+    {
+      "scheme": "4-FSK",
+      "carrier": null,
+      "symbol_rate": 3150,
+      "bitrate": "128k",
+      "raw_bits_per_s": 6300,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 3000,
+      "symbol_rate": 1500,
+      "bitrate": "128k",
+      "raw_bits_per_s": 3000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 3000,
+      "symbol_rate": 3000,
+      "bitrate": "128k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 6000,
+      "symbol_rate": 1500,
+      "bitrate": "128k",
+      "raw_bits_per_s": 3000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 6000,
+      "symbol_rate": 3000,
+      "bitrate": "128k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 3000,
+      "symbol_rate": 1500,
+      "bitrate": "128k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 0.00125
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 3000,
+      "symbol_rate": 3000,
+      "bitrate": "128k",
+      "raw_bits_per_s": 12000.0,
+      "ser": 0.00020833333333333335
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 6000,
+      "symbol_rate": 1500,
+      "bitrate": "128k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 6000,
+      "symbol_rate": 3000,
+      "bitrate": "128k",
+      "raw_bits_per_s": 12000.0,
+      "ser": 0.0005833333333333334
+    },
+    {
+      "scheme": "4-FSK",
+      "carrier": null,
+      "symbol_rate": 3150,
+      "bitrate": "96k",
+      "raw_bits_per_s": 6300,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 3000,
+      "symbol_rate": 1500,
+      "bitrate": "96k",
+      "raw_bits_per_s": 3000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 3000,
+      "symbol_rate": 3000,
+      "bitrate": "96k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 4.1666666666666665e-05
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 6000,
+      "symbol_rate": 1500,
+      "bitrate": "96k",
+      "raw_bits_per_s": 3000.0,
+      "ser": 0.0
+    },
+    {
+      "scheme": "4-QAM",
+      "carrier": 6000,
+      "symbol_rate": 3000,
+      "bitrate": "96k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 4.1666666666666665e-05
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 3000,
+      "symbol_rate": 1500,
+      "bitrate": "96k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 0.00975
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 3000,
+      "symbol_rate": 3000,
+      "bitrate": "96k",
+      "raw_bits_per_s": 12000.0,
+      "ser": 0.0125
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 6000,
+      "symbol_rate": 1500,
+      "bitrate": "96k",
+      "raw_bits_per_s": 6000.0,
+      "ser": 0.0015
+    },
+    {
+      "scheme": "16-QAM",
+      "carrier": 6000,
+      "symbol_rate": 3000,
+      "bitrate": "96k",
+      "raw_bits_per_s": 12000.0,
+      "ser": 0.015625
+    }
+  ]
+}

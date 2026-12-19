@@ -1,0 +1,109 @@
+{
+  "payload_bytes": 24000000,
+  "profile": "standard",
+  "gain": [
+    {
+      "nroots": 40,
+      "overhead": 0.1568627450980392,
+      "coded_bytes": 28468200,
+      "frames": 508,
+      "video_bytes": 75738892,
+      "vs_default": 1.0,
+      "t_encode": 3.3396047000023827,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 30,
+      "overhead": 0.11764705882352941,
+      "coded_bytes": 27203145,
+      "frames": 485,
+      "video_bytes": 72372695,
+      "vs_default": 1.046511975269126,
+      "t_encode": 1.7163862999987032,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 20,
+      "overhead": 0.0784313725490196,
+      "coded_bytes": 26045445,
+      "frames": 465,
+      "video_bytes": 69298904,
+      "vs_default": 1.092930589493883,
+      "t_encode": 1.6623972999987018,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 16,
+      "overhead": 0.06274509803921569,
+      "coded_bytes": 25609650,
+      "frames": 457,
+      "video_bytes": 68146405,
+      "vs_default": 1.1114143438674424,
+      "t_encode": 1.5882385000004433,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 12,
+      "overhead": 0.047058823529411764,
+      "coded_bytes": 25187880,
+      "frames": 449,
+      "video_bytes": 67009179,
+      "vs_default": 1.1302763760170826,
+      "t_encode": 1.5518120999986422,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 10,
+      "overhead": 0.0392156862745098,
+      "coded_bytes": 24982350,
+      "frames": 446,
+      "video_bytes": 66471223,
+      "vs_default": 1.139423777414175,
+      "t_encode": 1.4972604000031424,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 8,
+      "overhead": 0.03137254901960784,
+      "coded_bytes": 24780135,
+      "frames": 442,
+      "video_bytes": 65927526,
+      "vs_default": 1.1488204790211602,
+      "t_encode": 1.4868198000003758,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 6,
+      "overhead": 0.023529411764705882,
+      "coded_bytes": 24580980,
+      "frames": 439,
+      "video_bytes": 65398019,
+      "vs_default": 1.1581221137600513,
+      "t_encode": 1.4700248000008287,
+      "identical": true,
+      "ok": true
+    },
+    {
+      "nroots": 4,
+      "overhead": 0.01568627450980392,
+      "coded_bytes": 24385140,
+      "frames": 435,
+      "video_bytes": 64881837,
+      "vs_default": 1.1673358138734573,
+      "t_encode": 1.5022884999998496,
+      "identical": true,
+      "ok": true
+    }
+  ],
+  "risk": {
+    "source": null,
+    "note": "no measured correction histogram available"
+  }
+}

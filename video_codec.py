@@ -288,19 +288,23 @@ _PC = _params(BLOCK_SIZE, CHROMA_W,    CHROMA_H,     BPP_C)    # Cb/Cr planes
 # ---------------------------------------------------------------------------
 
 def pack_header(archive_size, num_data_frames, encoded_size, crc32,
-                audio_bytes: int = 0, profile: 'Profile' = None) -> bytes:
+                audio_bytes: int = 0, profile: 'Profile' = None,
+                nroots: int = None) -> bytes:
+    """Build a header. `nroots` records the parity this archive was coded with,
+    so the decoder reads it from the video rather than assuming a constant."""
     p = profile or DEFAULT_PROFILE
+    nroots = NROOTS if nroots is None else nroots
     if p.basen_y or p.basen_c:
         raw = struct.pack(HEADER_FORMAT_LEVELS,
                           MAGIC_LEVELS, archive_size, num_data_frames, encoded_size,
-                          crc32, NROOTS, p.block_y, p.block_c, FPS,
+                          crc32, nroots, p.block_y, p.block_c, FPS,
                           p.bpp_y, p.bpp_c, 3,   # planes (3 = YUV)
                           audio_bytes, p.levels_y, p.levels_c)
         assert len(raw) == HEADER_SIZE_LEVELS
         return raw
     raw = struct.pack(HEADER_FORMAT,
                       MAGIC, archive_size, num_data_frames, encoded_size, crc32,
-                      NROOTS, p.block_y, p.block_c, FPS,
+                      nroots, p.block_y, p.block_c, FPS,
                       p.bpp_y, p.bpp_c, 3,   # planes (3 = YUV)
                       audio_bytes)
     assert len(raw) == HEADER_SIZE

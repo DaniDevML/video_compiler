@@ -1,0 +1,22 @@
+{
+  "cuda_available": true,
+  "core": "rust",
+  "gpu": "NVIDIA GeForce GTX 1060 6GB",
+  "encode_match": true,
+  "encode": {
+    "cpu_s": 0.030289177777174495,
+    "gpu_s": 0.008392166666453704,
+    "speedup": 3.6092202384695797,
+    "frames": 24
+  },
+  "copy_back": {
+    "s": 0.003914300000663691,
+    "bytes": 49766400,
+    "gbps": 12.713997392014367,
+    "pageable_s": 0.012509766667790245,
+    "pageable_gbps": 3.9782036964875584
+  },
+  "kernel_only": {
+    "s": 0.004477866665790013
+  }
+}

@@ -71,7 +71,7 @@ _RS_WORKERS = min(12, (os.cpu_count() or 4))
 _RS_THREAD_MIN_CHUNKS = 64
 
 
-def rs_encode(data: bytes) -> bytes:
+def rs_encode(data: bytes, nroots: int = None) -> bytes:
     """Reed-Solomon encode.
 
     Prefers the native encoder. The galois path below is the fallback for
@@ -80,23 +80,26 @@ def rs_encode(data: bytes) -> bytes:
     threads (galois runs numba ufuncs that release the GIL). All three paths
     are verified to produce byte-identical parity.
     """
-    pad    = (-len(data)) % CHUNK_IN
+    nroots = NROOTS if nroots is None else nroots
+    chunk_in = 255 - nroots
+    pad    = (-len(data)) % chunk_in
     padded = data + b'\x00' * pad
-    chunks = np.frombuffer(padded, dtype=np.uint8).reshape(-1, CHUNK_IN)
+    chunks = np.frombuffer(padded, dtype=np.uint8).reshape(-1, chunk_in)
 
     if RS_AVAILABLE:
         # Native encoder: verified byte-identical to galois in
         # bench/test_rs_native.py, and about 3x faster.
-        return rs_encode_batch_c(chunks, NROOTS).tobytes()
+        return rs_encode_batch_c(chunks, nroots).tobytes()
 
+    rs = _RS if nroots == NROOTS else _galois.ReedSolomon(255, chunk_in)
     if len(chunks) < _RS_THREAD_MIN_CHUNKS or _RS_WORKERS < 2:
-        return np.asarray(_RS.encode(chunks.view(_GF)), dtype=np.uint8).tobytes()
+        return np.asarray(rs.encode(chunks.view(_GF)), dtype=np.uint8).tobytes()
 
     bounds = np.linspace(0, len(chunks), _RS_WORKERS + 1).astype(int)
     parts  = [chunks[a:b] for a, b in zip(bounds[:-1], bounds[1:]) if b > a]
     with ThreadPoolExecutor(max_workers=len(parts)) as ex:
         outs = list(ex.map(
-            lambda c: np.asarray(_RS.encode(c.view(_GF)), dtype=np.uint8),
+            lambda c: np.asarray(rs.encode(c.view(_GF)), dtype=np.uint8),
             parts))
     return np.concatenate(outs).tobytes()
 
@@ -319,7 +322,7 @@ def plan_audio_payload(encoded_size: int, bytes_per_frame: int,
 
 def encode_bytes_to_video(archive: bytes, output_path: str, progress=None,
                           extra_sidecar: str = '', profile=None,
-                          audio_payload: bool = None):
+                          audio_payload: bool = None, nroots: int = None):
     """Write an arbitrary byte string to one video.
 
     Split out from encode_files_to_video so a shard -- a slice of a larger
@@ -339,6 +342,7 @@ def encode_bytes_to_video(archive: bytes, output_path: str, progress=None,
     """
     prof = profile or DEFAULT_PROFILE
     bytes_per_frame = prof.bytes
+    nroots = NROOTS if nroots is None else nroots
     if audio_payload is None:
         audio_payload = AUDIO_PAYLOAD_DEFAULT and (prof.basen_y or prof.basen_c)
     def log(msg):
@@ -356,7 +360,7 @@ def encode_bytes_to_video(archive: bytes, output_path: str, progress=None,
     archive_crc  = zlib.crc32(archive) & 0xFFFFFFFF
     log('Applying error correction...')
 
-    encoded      = rs_encode(archive)
+    encoded      = rs_encode(archive, nroots)
     encoded_size = len(encoded)
     log(f'ECC encoded: {encoded_size:,} bytes  '
         f'({bytes_per_frame:,} bytes/frame, profile {prof.name}).')
@@ -387,7 +391,8 @@ def encode_bytes_to_video(archive: bytes, output_path: str, progress=None,
 
     # Header frame
     header_raw = pack_header(archive_size, num_data_frames, encoded_size,
-                             archive_crc, audio_bytes=audio_bytes, profile=prof)
+                             archive_crc, audio_bytes=audio_bytes,
+                             profile=prof, nroots=nroots)
     assert len(header_raw) == header_len
     header_yuv = header_to_yuv_frame(header_raw)   # (YUV_FRAME_BYTES,) uint8
 
