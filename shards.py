@@ -119,6 +119,36 @@ def suggest_shard_count(archive_size: int, profile=None) -> int:
     return max(required, min(SHARD_MAX, max(2, wanted)))
 
 
+# Forcing a split is only sensible while each shard still has real work in
+# it. Below this the videos are mostly header and sync rows, the playlist
+# costs more attention than it saves, and a zero-length shard is possible --
+# so an explicit request to go parallel is declined, and said out loud.
+MIN_SPLIT_BYTES = 1 << 16          # 64 KiB per shard
+
+
+def shard_count_for(archive_size: int, parallel=None, profile=None) -> int:
+    """How many videos to use, honouring an explicit choice from the caller.
+
+    parallel is None   the automatic choice: one video until the archive is
+                       big enough that concurrent uploads pay for themselves
+    parallel is True   split even when one video would hold it, so the upload
+                       runs across concurrent streams and returns a playlist
+    parallel is False  one video unless the archive cannot fit in one
+
+    Returning the *required* count when a split is impossible is deliberate:
+    the caller is told what it got rather than silently given something else.
+    """
+    required = max(1, -(-archive_size // max_bytes_per_video(profile)))
+    if parallel is None:
+        return suggest_shard_count(archive_size, profile)
+    if not parallel:
+        return required
+    if archive_size < 2 * MIN_SPLIT_BYTES:
+        return required
+    wanted = round(archive_size / SHARD_TARGET_BYTES) or 1
+    return max(required, 2, min(SHARD_MAX, max(2, wanted)))
+
+
 def plan_shards(archive_size: int, n_shards: int = None,
                 profile=None) -> list:
     """Contiguous (offset, length) slices covering the archive."""

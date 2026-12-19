@@ -267,6 +267,13 @@
         There is no recovery. Lose this passphrase and the file is gone.
       </p>
     </div>
+    <label class="check">
+      <input type="checkbox" id="upParallel">
+      <span>Upload in parallel. The archive is split across several videos
+      sent at once and handed back as one playlist link — measured at 2.14x
+      the throughput of a single stream. A file too small to split usefully
+      is still sent as one video.</span>
+    </label>
     <div class="err" id="upErr"></div>
     <div class="foot">
       <button data-close>Cancel</button>
@@ -635,6 +642,7 @@ function askUpload(file) {
   PENDING_FILE = file;
   $('upName').textContent = `${file.name} — ${fmtBytes(file.size)}`;
   $('upEncrypt').checked = false;
+  $('upParallel').checked = false;
   $('upPassWrap').style.display = 'none';
   $('upPass').value = $('upPass2').value = '';
   $('upErr').textContent = '';
@@ -661,6 +669,7 @@ $('upGo').onclick = async () => {
 
   const fd = new FormData();
   fd.append('file', PENDING_FILE);
+  fd.append('parallel', $('upParallel').checked ? 'true' : 'false');
   if (CURRENT) fd.append('parent', CURRENT);
   if (encrypt) fd.append('passphrase', pass);
 

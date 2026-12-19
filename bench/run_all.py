@@ -22,6 +22,7 @@ TESTS = [
     ('v4 backward compat',     'test_compat.py'),
     ('base-N block codec',     'test_basen.py'),
     ('v8 format end to end',   'test_v8.py'),
+    ('parallel upload button', 'test_parallel.py'),
     ('encryption',             'test_crypto.py'),
     ('file explorer index',    'test_library.py'),
     ('file explorer API',      'test_explorer_api.py'),

@@ -96,20 +96,31 @@ def _keep_on_failure(job_id: str, videos: list) -> None:
             pass
 
 
-def _upload_payload(payload: bytes, title: str, progress, videos: list) -> dict:
+def _upload_payload(payload: bytes, title: str, progress, videos: list,
+                    parallel=None) -> dict:
     """Encode a payload into videos, upload them, and collect the links.
 
     Shared by the codec page and the file explorer -- the pipelined
     encode/upload below is the part worth not having twice. `videos` is the
     caller's list, appended to as each file appears, so a failed upload can
     keep the encoded videos rather than throwing minutes of work away.
+
+    `parallel` overrides how many videos to use: True splits the archive
+    across concurrent uploads and returns a playlist link even when one video
+    would have held it, False keeps it to one unless the archive is too big.
+    None leaves the choice to the size.
     """
     import shards
     import youtube_api as yt
 
-    n = shards.suggest_shard_count(len(payload))
-    progress(f'Payload: {len(payload):,} bytes -> '
-             f'{n} video{"s" if n > 1 else ""}.')
+    n = shards.shard_count_for(len(payload), parallel)
+    if parallel and n == 1:
+        progress(f'Payload: {len(payload):,} bytes -- too small to split '
+                 f'usefully, uploading as one video.')
+    else:
+        progress(f'Payload: {len(payload):,} bytes -> '
+                 f'{n} video{"s" if n > 1 else ""}'
+                 f'{" (parallel requested)" if parallel else ""}.')
 
     out_dir = tempfile.mkdtemp(prefix='enc_')
 
@@ -187,7 +198,8 @@ def _upload_payload(payload: bytes, title: str, progress, videos: list) -> dict:
                 shards=n, stored_size=stored)
 
 
-def _encode_worker(job_id: str, file_paths: list, title: str):
+def _encode_worker(job_id: str, file_paths: list, title: str,
+                   parallel=None):
     progress = lambda m: _job_progress(job_id, m)
     videos: list = []
     uploaded = False
@@ -197,7 +209,7 @@ def _encode_worker(job_id: str, file_paths: list, title: str):
         progress('Creating archive...')
         archive = create_archive(file_paths)
 
-        out = _upload_payload(archive, title, progress, videos)
+        out = _upload_payload(archive, title, progress, videos, parallel)
         uploaded = True
 
         _job_done(job_id, url=out['playlist'] or out['urls'][0],
@@ -333,7 +345,8 @@ def encode():
     job_id = _new_job()
     t = threading.Thread(
         target=_encode_worker,
-        args=(job_id, list(top_level_paths), title),
+        args=(job_id, list(top_level_paths), title,
+              _wants_parallel(request.form)),
         daemon=True,
     )
     t.start()
@@ -484,12 +497,24 @@ import filecache                                                    # noqa: E402
 import library                                                      # noqa: E402
 
 
+def _wants_parallel(form) -> bool | None:
+    """The parallel choice a form carries, or None if it did not say.
+
+    Accepts the spellings a browser might send for a checkbox or a toggle,
+    rather than trusting any one of them.
+    """
+    raw = form.get('parallel')
+    if raw is None or raw == '':
+        return None
+    return str(raw).strip().lower() in ('1', 'true', 'on', 'yes')
+
+
 def _guess_mime(name: str) -> str:
     return mimetypes.guess_type(name)[0] or 'application/octet-stream'
 
 
 def _fs_upload_worker(job_id: str, tmp_dir: str, src: str, name: str,
-                      parent_id, passphrase: str):
+                      parent_id, passphrase: str, parallel=None):
     progress = lambda m: _job_progress(job_id, m)
     videos: list = []
     uploaded = False
@@ -521,7 +546,7 @@ def _fs_upload_worker(job_id: str, tmp_dir: str, src: str, name: str,
             verify_salt = salt.hex()
             verify = crypto_box.verifier(passphrase, salt)
 
-        out = _upload_payload(payload, name, progress, videos)
+        out = _upload_payload(payload, name, progress, videos, parallel)
         uploaded = True
 
         entry = library.add_file(
@@ -709,7 +734,8 @@ def fs_upload():
 
     job_id = _new_job()
     threading.Thread(target=_fs_upload_worker,
-                     args=(job_id, tmp_dir, src, name, parent, passphrase),
+                     args=(job_id, tmp_dir, src, name, parent, passphrase,
+                           _wants_parallel(request.form)),
                      daemon=True).start()
     return jsonify({'job_id': job_id})
 
