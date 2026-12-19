@@ -1,5 +1,5 @@
 """
-v8 against v7, on the same payloads, end to end.
+The standard profile against the max-density profile, end to end.
 
 Both formats are run through the real encoder and decoder and verified
 byte-identical, at sizes up to 3 GB. What is being compared is not just speed:
@@ -11,14 +11,14 @@ byte-identical, at sizes up to 3 GB. What is being compared is not just speed:
                   own per-video ceiling (YouTube caps unverified accounts at
                   15 minutes)
 
-v8 wins the first and third and loses the second. This measures by how much
+The dense profile wins the first and third and loses the second. This measures by how much
 rather than arguing about it.
 
 Local compute only; no network. Upload time is estimated from measured bytes
 and the 18.8 Mbit/s that bench_youtube.py measured against the live service,
 and is labelled as an estimate wherever it appears.
 
-Usage: python bench/bench_v8_vs_v7.py [sizes_in_MB ...]
+Usage: python bench/bench_profiles.py [sizes_in_MB ...]
 """
 import gc
 import hashlib
@@ -38,9 +38,9 @@ import video_encoder as ve
 import video_decoder as vd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = os.path.join(HERE, 'v8_vs_v7_results.json')
+RESULTS = os.path.join(HERE, 'profile_results.json')
 WORK = os.environ.get('VIDCOMPILER_BENCH_WORK', 'E:/vid_compiler/benchwork')
-WORK = os.path.join(WORK, 'v8v7')
+WORK = os.path.join(WORK, 'profiles')
 
 # Measured against the live service in bench/bench_youtube.py, on the 1 GB run.
 UPLOAD_MBIT = 18.8
@@ -49,8 +49,8 @@ MAX_FRAMES_PER_VIDEO = 26940          # YouTube's 15 minutes at 30 fps
 DEFAULT_SIZES = [10, 100, 1000, 3000]
 
 CONTENDERS = [
-    ('v7', vc.PROFILE_V5, False),
-    ('v8', vc.PROFILE_V8, True),
+    ('standard', vc.PROFILE_STANDARD, False),
+    ('max', vc.PROFILE_MAX, True),
 ]
 
 
@@ -178,7 +178,7 @@ def main():
            f'{"encode":>8} {"decode":>8} {"vids":>5} {"est upload":>11}')
     print(hdr)
     for r in results:
-        for name in ('v7', 'v8'):
+        for name in ('standard', 'max'):
             f = r['formats'].get(name, {})
             if not f.get('ok'):
                 print(f'{human(r["payload_bytes"]):>8} {name:>6}  '

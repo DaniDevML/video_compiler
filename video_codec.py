@@ -146,25 +146,20 @@ class Profile:
 # carrying 1.7x more per frame. It was not the default because it uploads about
 # 35% more bytes, a trade that made sense when upload was serial and looks very
 # different now that shards upload concurrently.
-PROFILE_V5 = Profile(block_y=4, bpp_y=2, block_c=4, bpp_c=3, name='v5')
+PROFILE_STANDARD = Profile(block_y=4, bpp_y=2, block_c=4, bpp_c=3,
+                           name='standard')
 
 # More error margin and more capacity, at a larger upload. Measured at a
-# 4.3e-07 bit error rate through real YouTube against the default's 1.1e-05.
-PROFILE_ROBUST = Profile(block_y=4, bpp_y=2, block_c=2, bpp_c=2, name='v5-robust')
+# 4.3e-07 bit error rate through real YouTube against the standard profile's
+# 1.1e-05.
+PROFILE_ROBUST = Profile(block_y=4, bpp_y=2, block_c=2, bpp_c=2,
+                         name='robust')
 
-# Maximum payload per frame. 2.3x the bytes per frame of the default, at
-# roughly twice the uploaded size for the same payload.
-PROFILE_DENSE = Profile(block_y=2, bpp_y=1, block_c=2, bpp_c=2, name='v5-dense')
+# 2.3x the bytes per frame of the standard profile, at roughly twice the
+# uploaded size for the same payload.
+PROFILE_DENSE = Profile(block_y=2, bpp_y=1, block_c=2, bpp_c=2,
+                        name='dense')
 
-# v4, kept so existing uploads still decode. Measured at a 3.6e-02 bit error
-# rate through real YouTube, which RS cannot repair -- v4 videos that were
-# already damaged on upload are not recoverable, but undamaged ones decode.
-PROFILE_V4 = Profile(block_y=4, bpp_y=3, block_c=4, bpp_c=2, name='v4')
-PROFILE_V3 = Profile(block_y=4, bpp_y=2, block_c=4, bpp_c=1, name='v3')
-
-# The header frame is written in a deliberately sparse format: it has to be
-# readable before the profile it describes is known, so it cannot depend on it.
-# Y 4px/1bpp measured zero errors through YouTube.
 PROFILE_HEADER = Profile(block_y=4, bpp_y=1, block_c=4, bpp_c=1, name='header')
 
 # ── The v8 format ───────────────────────────────────────────────────────────
@@ -186,10 +181,10 @@ PROFILE_HEADER = Profile(block_y=4, bpp_y=1, block_c=4, bpp_c=1, name='header')
 # byte. It is the right choice when frame count matters -- it raises the
 # single-video ceiling from 1.28 GB to 3.78 GB -- and the wrong one when
 # upload time dominates, which for most files it does.
-PROFILE_V8 = Profile(block_y=2, bpp_y=1, block_c=2, bpp_c=2,
-                     name='v8', levels_y=3)
+PROFILE_MAX = Profile(block_y=2, bpp_y=1, block_c=2, bpp_c=2,
+                      name='max', levels_y=3)
 
-DEFAULT_PROFILE = PROFILE_V5
+DEFAULT_PROFILE = PROFILE_STANDARD
 
 # Module-level aliases for the active profile (many call sites read these).
 BLOCK_SIZE        = DEFAULT_PROFILE.block_y
@@ -219,38 +214,28 @@ LEVELS_3BPP = np.array([0, 36, 73, 109, 146, 182, 219, 255], dtype=np.uint8)  # 
 NROOTS        = 40
 CHUNK_IN      = 255 - NROOTS               # 215
 
-# v5 format — carries a block size per plane, since luma and chroma now differ
-# v8 carries two extra bytes: the level count for each plane. Everything
-# before v8 could only express powers of two, so a bpp implied the levels; v8
-# can use 3 levels on luma, which no bpp describes. A v8 profile therefore
-# writes a v8 header, and a profile that happens to be power-of-two still
-# writes a v5 header so older builds keep decoding it.
-MAGIC_V8      = b'VIDCMPR8'
-HEADER_FORMAT_V8 = '<8sIIIIBBBBBBBIBBxx'
-HEADER_SIZE_V8   = struct.calcsize(HEADER_FORMAT_V8)
-
+# Two headers, because two kinds of profile exist.
+#
+# The basic header describes a profile whose planes carry a whole number of
+# bits per block, which the bits-per-block fields are enough to express.
+# The extended one adds a level count per plane, for profiles that use a
+# level count a bit width cannot describe -- three levels on luma, say.
+#
+# The magic bytes are a wire identifier, not a version to be tidied: they are
+# what tells a decoder which layout it is holding, and videos already on
+# YouTube carry them.
 MAGIC         = b'VIDCMPR5'
 HEADER_FORMAT = '<8sIIIIBBBBBBBIx'
 # magic(8) archive_size(4) num_data_frames(4) encoded_size(4) crc32(4)
 # nroots(1) block_y(1) block_c(1) fps(1) bpp_y(1) bpp_c(1) planes(1)
 # audio_bytes(4) pad(1)  = 36 bytes
 HEADER_SIZE   = struct.calcsize(HEADER_FORMAT)   # 36
+
+MAGIC_LEVELS      = b'VIDCMPR8'
+HEADER_FORMAT_LEVELS = '<8sIIIIBBBBBBBIBBxx'   # ... + levels_y(1) levels_c(1)
+HEADER_SIZE_LEVELS   = struct.calcsize(HEADER_FORMAT_LEVELS)
+
 HEADER_REPEAT = 5     # 5 copies × majority vote — tolerates 2 fully-corrupted copies
-
-# v4 legacy magic
-MAGIC_V4      = b'VIDCMPR4'
-HEADER_FORMAT_V4 = '<8sIIIIBBBBBBIxx'
-HEADER_SIZE_V4   = struct.calcsize(HEADER_FORMAT_V4)
-
-# v3 legacy magic
-MAGIC_V3      = b'VIDCMPR3'
-HEADER_FORMAT_V3 = '<8sIIIIBBBBBIxxx'
-HEADER_SIZE_V3   = struct.calcsize(HEADER_FORMAT_V3)
-
-# v2 legacy magic (for backward-compatible decode)
-MAGIC_V2      = b'VIDCMPR2'
-HEADER_FORMAT_V2 = '<8sIIIIBBBx'
-HEADER_SIZE_V2   = struct.calcsize(HEADER_FORMAT_V2)
 
 # ---------------------------------------------------------------------------
 # Per-plane parameter cache
@@ -306,12 +291,12 @@ def pack_header(archive_size, num_data_frames, encoded_size, crc32,
                 audio_bytes: int = 0, profile: 'Profile' = None) -> bytes:
     p = profile or DEFAULT_PROFILE
     if p.basen_y or p.basen_c:
-        raw = struct.pack(HEADER_FORMAT_V8,
-                          MAGIC_V8, archive_size, num_data_frames, encoded_size,
+        raw = struct.pack(HEADER_FORMAT_LEVELS,
+                          MAGIC_LEVELS, archive_size, num_data_frames, encoded_size,
                           crc32, NROOTS, p.block_y, p.block_c, FPS,
                           p.bpp_y, p.bpp_c, 3,   # planes (3 = YUV)
                           audio_bytes, p.levels_y, p.levels_c)
-        assert len(raw) == HEADER_SIZE_V8
+        assert len(raw) == HEADER_SIZE_LEVELS
         return raw
     raw = struct.pack(HEADER_FORMAT,
                       MAGIC, archive_size, num_data_frames, encoded_size, crc32,
@@ -323,60 +308,36 @@ def pack_header(archive_size, num_data_frames, encoded_size, crc32,
 
 
 def unpack_header(raw: bytes) -> dict:
-    """Parse a v2, v3, v4, or v5 header. Always returns a unified dict.
+    """Parse a header of either layout into one dict.
 
-    `block_y` and `block_c` are always present; older versions used a single
-    block size for both planes, so both fields carry it.
+    `block_size` mirrors `block_y` for callers that only need one number.
     """
     magic = raw[:8]
-    if magic == MAGIC_V8:
-        sz = HEADER_SIZE_V8
+    if magic == MAGIC_LEVELS:
+        sz = HEADER_SIZE_LEVELS
         (magic, arch, ndf, enc, crc, nr, by, bc, fps, bpy, bpc, planes,
-         abytes, lvy, lvc) = struct.unpack(HEADER_FORMAT_V8, raw[:sz])
+         abytes, lvy, lvc) = struct.unpack(HEADER_FORMAT_LEVELS, raw[:sz])
         return dict(magic=magic, archive_size=arch, num_data_frames=ndf,
                     encoded_size=enc, crc32=crc, nroots=nr, block_size=by,
                     block_y=by, block_c=bc, fps=fps, bpp_y=bpy, bpp_c=bpc,
                     planes=planes, audio_bytes=abytes,
                     levels_y=lvy, levels_c=lvc)
-    if magic == MAGIC_V2:
-        sz = HEADER_SIZE_V2
-        magic, arch, ndf, enc, crc, nr, bs, fps = struct.unpack(HEADER_FORMAT_V2, raw[:sz])
-        return dict(magic=magic, archive_size=arch, num_data_frames=ndf,
-                    encoded_size=enc, crc32=crc, nroots=nr, block_size=bs,
-                    block_y=bs, block_c=bs,
-                    fps=fps, bpp_y=1, bpp_c=0, planes=1, audio_bytes=0)
-    if magic == MAGIC_V3:
-        sz = HEADER_SIZE_V3
-        magic, arch, ndf, enc, crc, nr, bs, fps, bpy, planes, abytes = \
-            struct.unpack(HEADER_FORMAT_V3, raw[:sz])
-        return dict(magic=magic, archive_size=arch, num_data_frames=ndf,
-                    encoded_size=enc, crc32=crc, nroots=nr, block_size=bs,
-                    block_y=bs, block_c=bs,
-                    fps=fps, bpp_y=bpy, bpp_c=1, planes=planes, audio_bytes=abytes)
-    if magic == MAGIC_V4:
-        sz = HEADER_SIZE_V4
-        magic, arch, ndf, enc, crc, nr, bs, fps, bpy, bpc, planes, abytes = \
-            struct.unpack(HEADER_FORMAT_V4, raw[:sz])
-        return dict(magic=magic, archive_size=arch, num_data_frames=ndf,
-                    encoded_size=enc, crc32=crc, nroots=nr, block_size=bs,
-                    block_y=bs, block_c=bs,
-                    fps=fps, bpp_y=bpy, bpp_c=bpc, planes=planes, audio_bytes=abytes)
     if magic == MAGIC:
         sz = HEADER_SIZE
-        magic, arch, ndf, enc, crc, nr, by, bc, fps, bpy, bpc, planes, abytes = \
-            struct.unpack(HEADER_FORMAT, raw[:sz])
+        (magic, arch, ndf, enc, crc, nr, by, bc, fps, bpy, bpc, planes,
+         abytes) = struct.unpack(HEADER_FORMAT, raw[:sz])
         return dict(magic=magic, archive_size=arch, num_data_frames=ndf,
                     encoded_size=enc, crc32=crc, nroots=nr, block_size=by,
-                    block_y=by, block_c=bc,
-                    fps=fps, bpp_y=bpy, bpp_c=bpc, planes=planes, audio_bytes=abytes)
-    raise ValueError(f'Unknown header magic: {magic!r}')
+                    block_y=by, block_c=bc, fps=fps, bpp_y=bpy, bpp_c=bpc,
+                    planes=planes, audio_bytes=abytes)
+    raise ValueError(f'unrecognised header magic {magic!r}')
 
 
 def profile_from_header(h: dict) -> Profile:
     """The frame format a decoded header describes.
 
-    Level counts are only present in v8 headers. Older headers imply them from
-    the bits per block, which is what every version before v8 could express.
+    Level counts are present only in the extended header; the basic one
+    implies them from the bits per block.
     """
     return Profile(h['block_y'], h['bpp_y'], h['block_c'],
                    max(1, h['bpp_c']),
@@ -420,7 +381,7 @@ def decode_sidecar(text: str) -> dict | None:
             continue
         try:
             raw = base64.b64decode(line[len(SIDECAR_PREFIX):], validate=True)
-            if raw[:8] not in (MAGIC, MAGIC_V3, MAGIC_V2):
+            if raw[:8] not in (MAGIC, MAGIC_LEVELS):
                 continue
             return unpack_header(raw)
         except Exception:
@@ -823,11 +784,8 @@ def yuv_frame_to_header(yuv_frame: np.ndarray,
     bits  = yuv_frames_to_bits(row, profile=prof)[0]
     raw   = bits_to_bytes(bits)
 
-    for hs, expected_magic in [(HEADER_SIZE_V8, MAGIC_V8),
-                               (HEADER_SIZE, MAGIC),
-                               (HEADER_SIZE_V4, MAGIC_V4),
-                               (HEADER_SIZE_V3, MAGIC_V3),
-                               (HEADER_SIZE_V2, MAGIC_V2)]:
+    for hs, expected_magic in [(HEADER_SIZE_LEVELS, MAGIC_LEVELS),
+                               (HEADER_SIZE, MAGIC)]:
         copies = [raw[k * hs:(k + 1) * hs] for k in range(HEADER_REPEAT)]
         hb = bytearray(hs)
         for b in range(hs):
@@ -838,53 +796,3 @@ def yuv_frame_to_header(yuv_frame: np.ndarray,
 
     raise ValueError('Header magic not recognised after majority vote')
 
-
-# ---------------------------------------------------------------------------
-# v2 back-compat shims (used by the decoder when it sees a VIDCMPR2 video)
-# ---------------------------------------------------------------------------
-
-# The v2 decoder used grayscale frames with 1-bpp and 4x4 blocks. These keep
-# their own block-size default rather than following the current profile,
-# whose geometry has nothing to do with the legacy format.
-V2_BLOCK_SIZE = 4
-
-def bits_to_frames_batch(bits_flat: np.ndarray,
-                         block_size: int = V2_BLOCK_SIZE) -> np.ndarray:
-    """v2 compat: 1-bpp grayscale frames. Returns (N, H, W) uint8."""
-    p = _params(block_size, FRAME_WIDTH, FRAME_HEIGHT, 1)
-    return _encode_plane_np(bits_flat, p)
-
-
-def frames_to_bits_batch(frames: np.ndarray,
-                         block_size: int = V2_BLOCK_SIZE) -> np.ndarray:
-    """v2 compat: decode 1-bpp grayscale frames. Returns (N, bpf) uint8."""
-    p = _params(block_size, FRAME_WIDTH, FRAME_HEIGHT, 1)
-    return _decode_plane_np(frames, p)
-
-
-def check_sync_batch(frames: np.ndarray,
-                     block_size: int = V2_BLOCK_SIZE,
-                     min_accuracy: float = 0.75) -> np.ndarray:
-    """v2 compat: sync check on grayscale frames."""
-    p = _params(block_size, FRAME_WIDTH, FRAME_HEIGHT, 1)
-    return _check_sync_np(frames, p, min_accuracy)
-
-
-def decode_header_frame(frame: np.ndarray,
-                        block_size: int = V2_BLOCK_SIZE) -> dict:
-    """v2 compat: decode a single grayscale header frame."""
-    bits   = frames_to_bits_batch(frame[np.newaxis], block_size=block_size)[0]
-    raw    = bits_to_bytes(bits)
-    hs     = HEADER_SIZE_V2 if raw[:8] == MAGIC_V2 else HEADER_SIZE
-    copies = [raw[k * hs:(k + 1) * hs] for k in range(HEADER_REPEAT)]
-    hb     = bytearray(hs)
-    for b in range(hs):
-        votes = [c[b] if b < len(c) else 0 for c in copies]
-        hb[b] = Counter(votes).most_common(1)[0][0]
-    return unpack_header(bytes(hb))
-
-
-def bits_to_frame(bits, block_size: int = V2_BLOCK_SIZE) -> np.ndarray:
-    """v2 compat: encode a single 1-bpp grayscale frame. Returns (H, W) uint8."""
-    p   = _params(block_size, FRAME_WIDTH, FRAME_HEIGHT, 1)
-    return _encode_plane_np(bits[:p['bpf']], p)[0]

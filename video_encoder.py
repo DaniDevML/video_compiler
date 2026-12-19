@@ -25,7 +25,7 @@ import paths
 
 from video_codec import (
     BLOCK_SIZE, FRAME_WIDTH, FRAME_HEIGHT, YUV_FRAME_BYTES,
-    BITS_PER_FRAME, BYTES_PER_FRAME, HEADER_SIZE_V8,
+    BITS_PER_FRAME, BYTES_PER_FRAME, HEADER_SIZE_LEVELS,
     NROOTS, CHUNK_IN, FPS,
     HEADER_SIZE, HEADER_REPEAT,
     pack_header, bytes_to_bits, encode_sidecar,
@@ -361,7 +361,7 @@ def encode_bytes_to_video(archive: bytes, output_path: str, progress=None,
     log(f'ECC encoded: {encoded_size:,} bytes  '
         f'({bytes_per_frame:,} bytes/frame, profile {prof.name}).')
 
-    header_len = (HEADER_SIZE_V8 if (prof.basen_y or prof.basen_c)
+    header_len = (HEADER_SIZE_LEVELS if (prof.basen_y or prof.basen_c)
                   else HEADER_SIZE)
     audio_bytes, num_data_frames, total_audio_samples = plan_audio_payload(
         encoded_size, bytes_per_frame, header_len, enabled=audio_payload)

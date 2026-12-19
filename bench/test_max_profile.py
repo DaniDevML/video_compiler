@@ -47,7 +47,7 @@ def main():
     rng = np.random.default_rng(2026)
 
     print('The v8 profile is what the measurements chose')
-    p = vc.PROFILE_V8
+    p = vc.PROFILE_MAX
     check('luma carries 3 levels', p.levels_y == 3)
     check('chroma stays at 4 levels', p.levels_c == 4)
     check('base-3 packs 12 digits into 19 bits',
@@ -60,11 +60,11 @@ def main():
     print('\nHeaders')
     h = vc.pack_header(1, 2, 3, 4, audio_bytes=5, profile=p)
     d = vc.unpack_header(h)
-    check('a v8 profile writes a v8 header', d['magic'] == vc.MAGIC_V8)
+    check('a v8 profile writes a v8 header', d['magic'] == vc.MAGIC_LEVELS)
     check('level counts survive the header', (d['levels_y'], d['levels_c']) == (3, 4))
     check('the profile rebuilds from the header',
           vc.profile_from_header(d).bytes == p.bytes)
-    h5 = vc.pack_header(1, 2, 3, 4, profile=vc.PROFILE_V5)
+    h5 = vc.pack_header(1, 2, 3, 4, profile=vc.PROFILE_STANDARD)
     check('a power-of-two profile still writes a v5 header',
           vc.unpack_header(h5)['magic'] == vc.MAGIC)
 
@@ -118,7 +118,7 @@ def main():
     print('\nOlder profiles are unaffected')
     vid3 = os.path.join(WORK, 'v5.mp4')
     ve.encode_bytes_to_video(archive, vid3, progress=None,
-                             profile=vc.PROFILE_V5)
+                             profile=vc.PROFILE_STANDARD)
     check('v5 still round-trips',
           vd.decode_video_to_bytes(vid3, progress=None) == archive)
 

@@ -233,6 +233,36 @@ def _yt_dlp_executable() -> str:
     return yt_dlp_command()[-1]
 
 
+# YouTube now answers anonymous yt-dlp requests with "Sign in to confirm
+# you're not a bot" for at least some videos, including unlisted ones you own.
+# Every player client is refused the same way, so there is no clever option
+# that avoids it -- the documented remedy is to present cookies from a browser
+# that is signed in.
+#
+# That is left OFF by default and never enabled silently, because it means
+# reading the YouTube session out of a local browser profile. Turn it on
+# deliberately:
+#
+#     set VIDCOMPILER_COOKIES_FROM_BROWSER=chrome     (or firefox, edge, ...)
+#
+# The cookies are read locally by yt-dlp and sent only to YouTube, which is
+# where they came from. Nothing is written anywhere and nothing is logged.
+COOKIES_ENV = 'VIDCOMPILER_COOKIES_FROM_BROWSER'
+
+BOT_CHECK_HINT = (
+    "YouTube refused the download with its bot check. This happens to "
+    "anonymous requests even for your own unlisted videos. To let the "
+    "downloader present your browser's YouTube cookies, set "
+    + COOKIES_ENV + "=chrome (or firefox/edge/brave) and try again."
+)
+
+
+def cookie_browser():
+    """Which browser to take cookies from, or None when not configured."""
+    v = (os.environ.get(COOKIES_ENV) or '').strip()
+    return v or None
+
+
 def _ydl(opts: dict):
     """A YoutubeDL configured quietly, using the library in this process."""
     import yt_dlp
@@ -243,8 +273,25 @@ def _ydl(opts: dict):
         'noplaylist': True,
         'logger': _NullLogger(),
     }
+    browser = cookie_browser()
+    if browser:
+        # yt-dlp wants a tuple: (browser, profile, keyring, container)
+        base['cookiesfrombrowser'] = (browser, None, None, None)
     base.update(opts)
     return yt_dlp.YoutubeDL(base)
+
+
+def _explain_download_failure(exc: Exception) -> str:
+    """Turn yt-dlp's wall of text into the one thing worth acting on."""
+    msg = str(exc)
+    if 'not a bot' in msg or 'Sign in to confirm' in msg:
+        if cookie_browser():
+            return (BOT_CHECK_HINT.replace('To let the downloader', 'Cookies from '
+                    + cookie_browser() + ' were offered and still refused. To let '
+                    'the downloader') + ' Signing in to YouTube in that browser '
+                    'first usually settles it.')
+        return BOT_CHECK_HINT
+    return msg
 
 
 class _NullLogger:
@@ -280,13 +327,18 @@ def fetch_description(url: str) -> str:
         return ''
 
 
-def download_video(url: str, output_path: str, progress=None) -> str:
+def download_video(url: str, output_path: str, progress=None,
+                   want_audio: bool = True) -> str:
     """
     Download a YouTube video at 1080p. Returns the path actually written.
 
     Uses yt-dlp as a library rather than a subprocess. A frozen build has no
     interpreter to spawn -- sys.executable is the application itself -- so
     shelling out would relaunch the whole app instead of downloading anything.
+
+    `want_audio` defaults on because from v8 the audio track carries payload.
+    Pass False only where the format is known not to use it and the handful of
+    percent is worth having.
     """
     def log(msg):
         if progress:
@@ -301,17 +353,38 @@ def download_video(url: str, output_path: str, progress=None) -> str:
     dl_dir = tempfile.mkdtemp()
     template = os.path.join(dl_dir, 'video')
 
-    # Video-only: the frames carry the payload, and skipping the audio stream
-    # roughly halves what has to come down the wire.
-    fmt = ('bestvideo[height=1080][ext=mp4]/bestvideo[height=1080]/'
-           'bestvideo[ext=mp4]/bestvideo')
+    # The audio track matters from v8 on: it carries payload that is in no
+    # other channel, so a video-only download would decode to a short archive.
+    # Taking it is close to free -- an AAC track is ~128 kbit/s against a data
+    # video's many Mbit/s, well under 1% of the transfer -- so it is always
+    # requested and simply ignored by formats that do not use it.
+    if want_audio:
+        fmt = ('bestvideo[height=1080][ext=mp4]+bestaudio[ext=m4a]/'
+               'bestvideo[height=1080]+bestaudio/'
+               'bestvideo[ext=mp4]+bestaudio/bestvideo+bestaudio/best')
+    else:
+        fmt = ('bestvideo[height=1080][ext=mp4]/bestvideo[height=1080]/'
+               'bestvideo[ext=mp4]/bestvideo')
 
-    with _ydl({'format': fmt,
-               'outtmpl': template + '.%(ext)s',
-               'overwrites': True,
-               'retries': 5,
-               'fragment_retries': 5}) as ydl:
-        ydl.download([f'https://www.youtube.com/watch?v={video_id}'])
+    opts = {'format': fmt,
+            'outtmpl': template + '.%(ext)s',
+            'overwrites': True,
+            'retries': 5,
+            'fragment_retries': 5}
+    if want_audio:
+        # Muxing the two streams needs ffmpeg, and a frozen build has only the
+        # bundled one.
+        try:
+            import paths as _paths
+            opts['ffmpeg_location'] = _paths.ffmpeg_exe()
+        except Exception:
+            pass
+
+    try:
+        with _ydl(opts) as ydl:
+            ydl.download([f'https://www.youtube.com/watch?v={video_id}'])
+    except Exception as exc:
+        raise RuntimeError(_explain_download_failure(exc)) from exc
 
     candidates = glob.glob(template + '.*')
     if not candidates:

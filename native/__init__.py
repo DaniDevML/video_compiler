@@ -123,9 +123,9 @@ def _load():
             ctypes.c_int,   # margin
         ]
 
-        # v5 packed-bit entry points. A library built from an older
+        # packed-bit entry points. A library built from an older
         # frame_ops.c will not export these; the packed fast path is then
-        # simply reported as unavailable and callers use the v4 path.
+        # simply reported as unavailable and callers use the slower one.
         if hasattr(lib, 'encode_plane_packed'):
             lib.encode_plane_packed.restype  = None
             lib.encode_plane_packed.argtypes = [
@@ -161,7 +161,7 @@ def _load():
                 ctypes.c_int,      # n_threads
             ]
 
-        # v8 base-N entry points. Level counts that are not powers of two
+        # base-N entry points. Level counts that are not powers of two
         # cannot be expressed as bits per block, so these take a level count
         # plus the (digits, gbits) group shape instead of a bpp.
         if hasattr(lib, 'encode_plane_basen'):
@@ -319,7 +319,7 @@ def check_sync_c(frame: np.ndarray,
     )
 
 
-# ─── packed-bit fast path (v5) ────────────────────────────────────────────────
+# ─── packed-bit fast path ────────────────────────────────────────────────
 
 def encode_plane_packed_c(src: np.ndarray,
                           bit_offset: int, bit_stride: int,
@@ -364,7 +364,7 @@ def decode_plane_packed_c(frames: np.ndarray, out: np.ndarray,
     )
 
 
-# ─── base-N fast path (v8) ────────────────────────────────────────────────────
+# ─── base-N fast path ────────────────────────────────────────────────────
 
 def encode_plane_basen_c(src: np.ndarray,
                          bit_offset: int, bit_stride: int,

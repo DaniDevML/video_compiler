@@ -26,15 +26,13 @@ from video_codec import (
     YUV_FRAME_BYTES, Y_PLANE_BYTES, CB_PLANE_BYTES,
     NROOTS, CHUNK_IN, FPS,
     HEADER_SIZE, HEADER_REPEAT,
-    MAGIC, MAGIC_V3, MAGIC_V2,
-    MAGIC_V4, MAGIC_V8,
-    HEADER_SIZE, HEADER_SIZE_V8, HEADER_SIZE_V3, HEADER_SIZE_V2,
+    MAGIC, MAGIC_LEVELS,
+    HEADER_SIZE, HEADER_SIZE_LEVELS,
     unpack_header, bits_to_bytes, decode_sidecar,
     yuv_frames_to_bits, yuv_frames_to_packed,
     check_sync_yuv, yuv_frame_to_header, profile_from_header,
-    Profile, PROFILE_HEADER, PROFILE_V4, PROFILE_V3, DEFAULT_PROFILE,
+    Profile, PROFILE_HEADER, DEFAULT_PROFILE,
     # v2 compat
-    check_sync_batch, frames_to_bits_batch, decode_header_frame,
     NATIVE_AVAILABLE, PACKED_AVAILABLE, NATIVE_THREADS,
 )
 
@@ -43,7 +41,6 @@ try:
 except ImportError:
     RS_AVAILABLE = False
 
-_CANDIDATE_BLOCK_SIZES = [4, 16]
 
 # Passed as output_dir to ask for the raw payload instead of extracted files.
 class _BytesSentinel:
@@ -52,13 +49,13 @@ class _BytesSentinel:
 
 _BYTES_SENTINEL = _BytesSentinel()
 
-# Profiles the header frame might be written in. v5 always uses PROFILE_HEADER;
-# v4 and v3 wrote the header frame in their own payload format.
-_HEADER_PROFILES = [PROFILE_HEADER, PROFILE_V4, PROFILE_V3]
+# The header frame is always written in PROFILE_HEADER: it has to be readable
+# before the profile it describes is known, so it cannot be written in it.
+_HEADER_PROFILES = [PROFILE_HEADER]
 
-# Every magic whose frames are yuv420p block-modulated. v8 joins the same
-# decode path -- profile_from_header sorts out the level counts.
-_V5_MAGICS = (MAGIC_V8, MAGIC, MAGIC_V4, MAGIC_V3)
+# The magics whose frames are yuv420p block-modulated; profile_from_header
+# sorts out the geometry and level counts from whichever one it is.
+_DATA_MAGICS = (MAGIC_LEVELS, MAGIC)
 
 # ---------------------------------------------------------------------------
 # Reed-Solomon decode  (galois – numba-JIT vectorised)
@@ -345,34 +342,26 @@ def decode_video_to_files(video_path: str, output_dir: str, progress=None,
             'version after upload. Please wait a moment and try again.'
         )
 
+    # Three independent ways to learn the frame format, cheapest first: the
+    # description, then the header frame, then the audio track.
     header = decode_sidecar(description)
     if header is not None:
-        version = 2 if header['magic'] == MAGIC_V2 else 3
         log('Header recovered from the video description.')
     else:
-        # ── Detect v2 (gray) vs v5/v4/v3 (yuv420p) from the opening frames ──
-        log('Detecting video format...')
+        log('Reading the header frame...')
         try:
-            version, header, _hdr_profile = _detect_version(video_path, log)
+            header, _hdr_profile = _find_header(video_path, log)
         except RuntimeError:
-            # Last resort: the header backup carried in the audio track.
             header = header_from_audio(video_path)
             if header is None:
                 raise
             log('Header recovered from the audio channel.')
-            version = 2 if header['magic'] == MAGIC_V2 else 3
 
-    if version == 3:
-        profile = profile_from_header(header)
-        log(f'Format: {header["magic"].decode()}  '
-            f'Y {profile.block_y}px/{profile.bpp_y}bpp + '
-            f'C {profile.block_c}px/{profile.bpp_c}bpp  '
-            f'({profile.bytes:,} bytes/frame)')
-        return _decode_v3(video_path, header, profile, output_dir, log)
-    else:
-        log(f'Format: v2 grayscale 1-bpp (block_size={header["block_size"]})')
-        return _decode_v2(video_path, header, header['block_size'],
-                          output_dir, log)
+    profile = profile_from_header(header)
+    log(f'Format: Y {profile.block_y}px/{profile.levels_y}lv + '
+        f'C {profile.block_c}px/{profile.levels_c}lv  '
+        f'({profile.bytes:,} bytes/frame)')
+    return _decode_frames(video_path, header, profile, output_dir, log)
 
 
 # ---------------------------------------------------------------------------
@@ -408,7 +397,7 @@ def raw_from_audio(media_path: str) -> bytes | None:
         with open(tmp, 'rb') as f:
             pcm = f.read()
         raw = _ac.decode_audio(pcm)
-        if not raw or raw[:8] not in (MAGIC_V8, MAGIC, MAGIC_V3, MAGIC_V2):
+        if not raw or raw[:8] not in (MAGIC_LEVELS, MAGIC):
             return None
         return raw
     except Exception:
@@ -430,9 +419,8 @@ def header_from_audio(media_path: str) -> dict | None:
 
 def _header_len(magic: bytes) -> int:
     """Bytes the header occupies at the front of the audio payload."""
-    return {MAGIC_V8: HEADER_SIZE_V8, MAGIC: HEADER_SIZE,
-            MAGIC_V3: HEADER_SIZE_V3, MAGIC_V2: HEADER_SIZE_V2}.get(
-                magic, HEADER_SIZE)
+    return {MAGIC_LEVELS: HEADER_SIZE_LEVELS,
+            MAGIC: HEADER_SIZE}.get(magic, HEADER_SIZE)
 
 
 def payload_from_audio(media_path: str, header: dict, want: int) -> bytes:
@@ -457,36 +445,25 @@ def payload_from_audio(media_path: str, header: dict, want: int) -> bytes:
     return got
 
 
-def _detect_version(video_path: str, log):
-    """
-    Read just enough frames to find and parse the header.
-    Returns (version: int, header: dict, block_size: int).
+def _find_header(video_path: str, log):
+    """Read just enough frames to find and parse the header.
 
-    Only the opening frames are decoded. Earlier versions decoded the entire
-    video here and then decoded it a second time to read the payload, which
-    made detection as expensive as the decode itself.
+    Returns (header dict, the profile the header frame itself was written in).
+
+    Only the opening frames are decoded. Decoding the whole video here and
+    again for the payload made finding the header as expensive as the decode.
     """
-    # Try yuv420p first (v3/v4), fall back to gray (v2)
-    for pix_fmt, frame_bytes, v_candidate in [
-        ('yuv420p', YUV_FRAME_BYTES, 3),
-        ('gray',    FRAME_WIDTH * FRAME_HEIGHT, 2),
-    ]:
-        proc = _open_stream(video_path, pix_fmt, max_frames=_DETECT_FRAMES)
-        try:
-            for batch_start, batch in _iter_batches_pipe(
-                    proc, frame_bytes, DECODE_BATCH):
-                if v_candidate == 3:
-                    header, bs = _try_find_header_v3(batch)
-                else:
-                    # Gray frames are (N, W*H) — reshape to (N, H, W) for v2
-                    header, bs = _try_find_header_v2(
-                        batch.reshape(-1, FRAME_HEIGHT, FRAME_WIDTH))
-                if header is not None:
-                    return v_candidate, header, bs
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
+    proc = _open_stream(video_path, 'yuv420p', max_frames=_DETECT_FRAMES)
+    try:
+        for batch_start, batch in _iter_batches_pipe(
+                proc, YUV_FRAME_BYTES, DECODE_BATCH):
+            header, prof, _idx = _find_header_frame(batch)
+            if header is not None:
+                return header, prof
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
     raise RuntimeError(
         "This doesn't appear to be a VidCompiler video — no data marker was found. "
@@ -496,7 +473,7 @@ def _detect_version(video_path: str, log):
 
 
 def _find_header_frame(batch: np.ndarray):
-    """Find and decode a v5/v4/v3 header frame in a batch of YUV frames.
+    """Find and decode a header frame in a batch of YUV frames.
 
     Returns (header dict, header profile, frame index within the batch), or
     (None, None, None). The header frame's own format is not the payload
@@ -508,38 +485,18 @@ def _find_header_frame(batch: np.ndarray):
         for i in np.where(sync_mask)[0]:
             try:
                 h = yuv_frame_to_header(batch[i], profile=prof)
-                if h['magic'] in _V5_MAGICS:
+                if h['magic'] in _DATA_MAGICS:
                     return h, prof, int(i)
             except Exception:
                 continue
     return None, None, None
 
 
-def _try_find_header_v3(batch: np.ndarray):
-    """Back-compat wrapper returning just (header, profile)."""
-    h, prof, _ = _find_header_frame(batch)
-    return h, prof
-
-
-def _try_find_header_v2(batch: np.ndarray):
-    """Try to find and decode a v2 header in a batch of grayscale frames."""
-    for bs in _CANDIDATE_BLOCK_SIZES:
-        sync_mask = check_sync_batch(batch, block_size=bs)
-        for i in np.where(sync_mask)[0]:
-            try:
-                h = decode_header_frame(batch[i], block_size=bs)
-                if h['magic'] == MAGIC_V2:
-                    return h, bs
-            except Exception:
-                continue
-    return None, None
-
-
 # ---------------------------------------------------------------------------
-# v3 decode
+# Frame decode
 # ---------------------------------------------------------------------------
 
-def _decode_v3(video_path: str, header: dict, profile,
+def _decode_frames(video_path: str, header: dict, profile,
                output_dir: str, log) -> list:
     frame_bytes     = YUV_FRAME_BYTES
     num_data_frames = header['num_data_frames']
@@ -597,58 +554,6 @@ def _decode_v3(video_path: str, header: dict, profile,
 # ---------------------------------------------------------------------------
 # v2 decode  (backward compat — unchanged logic from original)
 # ---------------------------------------------------------------------------
-
-def _decode_v2(video_path: str, header: dict, block_size: int,
-               output_dir: str, log) -> list:
-    from video_codec import _params
-    p               = _params(block_size, FRAME_WIDTH, FRAME_HEIGHT, 1)
-    bpf             = p['bpf']
-    frame_bytes     = FRAME_WIDTH * FRAME_HEIGHT
-    num_data_frames = header['num_data_frames']
-    log(f'Header found (v2). Archive: {header["archive_size"]:,} bytes, '
-        f'{num_data_frames} data frames.')
-
-    proc   = _open_stream(video_path, 'gray')
-    source = ((bi, arr.reshape(-1, FRAME_HEIGHT, FRAME_WIDTH))
-              for bi, arr in _iter_batches_pipe(proc, frame_bytes, DECODE_BATCH))
-
-    found_header     = False
-    bit_chunks: list = []
-    frames_read      = 0
-
-    for batch_start, batch in source:
-        if not found_header:
-            sync_mask = check_sync_batch(batch, block_size=block_size)
-            for i in np.where(sync_mask)[0]:
-                try:
-                    h = decode_header_frame(batch[i], block_size=block_size)
-                    if h['magic'] == MAGIC_V2:
-                        found_header = True
-                        tail = batch[i + 1:]
-                        if len(tail):
-                            bit_chunks.append(frames_to_bits_batch(tail, block_size))
-                            frames_read += len(tail)
-                        break
-                except Exception:
-                    continue
-            continue
-
-        bit_chunks.append(frames_to_bits_batch(batch, block_size))
-        frames_read += len(batch)
-
-        if frames_read >= num_data_frames:
-            break
-
-    if proc.poll() is None:
-        proc.kill()
-        proc.wait()
-
-    _require_all_frames(frames_read, num_data_frames)
-    log('Reconstructing bytes...')
-    all_bits      = np.concatenate(bit_chunks).ravel()[:num_data_frames * bpf]
-    encoded_bytes = bits_to_bytes(all_bits)[:header['encoded_size']]
-    return _finish_decode(header, encoded_bytes, output_dir, log)
-
 
 # ---------------------------------------------------------------------------
 # Common finish: RS decode → untar → output

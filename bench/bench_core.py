@@ -55,7 +55,7 @@ def measure():
     rng = np.random.default_rng(99)
 
     # ---- packed pixel path (v5 default profile) ----
-    p = vc.PROFILE_V5
+    p = vc.PROFILE_STANDARD
     n = 24
     payload = rng.integers(0, 256, n * p.bytes, dtype=np.uint8)
     src = vc.pad_for_packed(payload)
@@ -65,18 +65,18 @@ def measure():
         frames[0] = vc.packed_to_yuv_frames(src, n, 0, p)
 
     t = timeit(enc_packed)
-    out['k']['encode packed (v5)'] = [t, int(frames[0].sum())]
+    out['k']['encode packed'] = [t, int(frames[0].sum())]
 
     def dec_packed():
         return vc.yuv_frames_to_packed(frames[0], p)
 
     t = timeit(dec_packed)
     got = dec_packed()
-    out['k']['decode packed (v5)'] = [t, int(got[:len(payload)].sum())]
+    out['k']['decode packed'] = [t, int(got[:len(payload)].sum())]
     assert np.array_equal(got[:len(payload)], payload), 'packed round trip broken'
 
     # ---- base-N pixel path (v8) ----
-    p8 = vc.PROFILE_V8
+    p8 = vc.PROFILE_MAX
     n8 = 8
     payload8 = rng.integers(0, 256, n8 * p8.bytes, dtype=np.uint8)
     src8 = vc.pad_for_packed(payload8)
@@ -86,14 +86,14 @@ def measure():
         frames8[0] = vc.packed_to_yuv_frames(src8, n8, 0, p8)
 
     t = timeit(enc_basen)
-    out['k']['encode base-3 (v8)'] = [t, int(frames8[0].sum())]
+    out['k']['encode base-3'] = [t, int(frames8[0].sum())]
 
     def dec_basen():
         return vc.yuv_frames_to_packed(frames8[0], p8)
 
     t = timeit(dec_basen)
     got8 = dec_basen()
-    out['k']['decode base-3 (v8)'] = [t, int(got8[:len(payload8)].sum())]
+    out['k']['decode base-3'] = [t, int(got8[:len(payload8)].sum())]
     assert np.array_equal(got8[:len(payload8)], payload8), 'base-N round trip broken'
 
     # ---- Reed-Solomon ----

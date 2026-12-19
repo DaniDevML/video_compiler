@@ -37,7 +37,7 @@ fn threads() -> usize {
 }
 
 // ===========================================================================
-// Pixel planes -- packed bits (v5)
+// Pixel planes -- packed bits
 // ===========================================================================
 
 #[no_mangle]
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn decode_plane_packed(
 }
 
 // ===========================================================================
-// Pixel planes -- base-N digits (v8)
+// Pixel planes -- base-N digits
 // ===========================================================================
 
 #[no_mangle]
@@ -308,7 +308,7 @@ pub unsafe extern "C" fn decode_plane_basen(
 }
 
 // ===========================================================================
-// Pixel planes -- one byte per bit (v4 compatibility, and the header frame)
+// Pixel planes -- one byte per bit (used for the header frame)
 // ===========================================================================
 
 #[no_mangle]

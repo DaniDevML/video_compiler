@@ -76,7 +76,7 @@ static void copy8(uint8_t *dst, const uint8_t *src, size_t n) {
  * and the matching nearest-level slicer is
  *     sym     = round(mean * (L-1) / 255)
  * For bpp=3 this reproduces {0,36,73,109,146,182,219,255} exactly, matching
- * the v4 hardcoded table, so old videos still decode bit-identically.
+ * the table this format has always used, so existing videos still decode bit-identically.
  */
 static void build_levels(int bpp, uint8_t *lv) {
     int L = 1 << bpp;
@@ -117,7 +117,7 @@ static inline void put_bits(uint8_t *dst, uint64_t pos, int n, uint32_t val) {
     dst[byte + 2] |= (uint8_t)(v);
 }
 
-/* ─── wide packed bit access (v8) ─────────────────────────────────────────────
+/* ─── wide packed bit access ─────────────────────────────────────────────
  * get_bits/put_bits above read three bytes, so with a bit offset of up to 7
  * they can only move 17 bits. Base-3 luma packs 12 digits into 19 bits, which
  * does not fit. These 64-bit variants touch eight bytes and are safe for any
@@ -297,7 +297,7 @@ EXPORT void decode_plane_packed(
     }
 }
 
-/* ─── encode_plane (v4 compat: one byte per bit) ───────────────────────────── */
+/* ─── encode_plane (one byte per bit) ───────────────────────────── */
 
 EXPORT void encode_plane(
     const uint8_t *bits,
@@ -344,7 +344,7 @@ EXPORT void encode_plane(
     }
 }
 
-/* ─── decode_plane (v4 compat: one byte per bit) ───────────────────────────── */
+/* ─── decode_plane (one byte per bit) ───────────────────────────── */
 
 EXPORT void decode_plane(
     const uint8_t *frames,
@@ -466,7 +466,7 @@ EXPORT int native_threads(void) {
 #endif
 }
 
-/* ─── base-N plane codec (v8) ─────────────────────────────────────────────────
+/* ─── base-N plane codec ─────────────────────────────────────────────────
  *
  * Same block layout and sync rows as the packed-bit path; the only difference
  * is that a block carries one base-`n_levels` digit instead of `bpp` bits.
