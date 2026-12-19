@@ -1,5 +1,6 @@
 # ── Credentials & tokens (NEVER commit these) ──────────────────
 client_secrets.json
+client_secret*.json
 yt_token.pickle
 *.pickle
 *.pkl
@@ -46,3 +47,24 @@ build/
 
 # ── Claude Code internal ─────────────────────────────────────────
 .claude/
+
+# ── Encoder sidecar (header copy for the video description) ──────
+*.sidecar
+
+# ── Benchmark scratch output ──────────────────────────────────────
+bench/*.out
+
+# Web app scratch directory
+.scratch/
+
+# PyInstaller build output
+build/
+dist/
+*.exe
+
+# The file explorer's index and its cache of files fetched back from YouTube.
+# The index holds every link the user has; the cache holds decrypted plaintext.
+library.db
+library.db-wal
+library.db-shm
+.cache/
