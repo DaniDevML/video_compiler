@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
@@ -20,6 +21,7 @@ SCOPES = [SCOPE_UPLOAD, SCOPE_MANAGE]
 # Credentials belong to the user and must outlive the process. In a frozen
 # build __file__ points inside the unpack directory, which is deleted on exit,
 # so anything written there would vanish.
+import paths
 from paths import data as _data
 
 TOKEN_FILE = _data('yt_token.pickle')
@@ -40,6 +42,21 @@ def can_manage_playlists() -> bool:
     return SCOPE_MANAGE in token_scopes()
 
 
+TOKEN_EXPIRED_HINT = (
+    "Your saved YouTube authorisation is no longer valid, so a browser will "
+    "open to sign in again. If this keeps happening every few days, the "
+    "cause is the OAuth consent screen being left in 'Testing' mode in the "
+    "Google Cloud console -- Google expires those refresh tokens after seven "
+    "days. Publishing the app, or adding your own address under 'Test "
+    "users', stops it recurring."
+)
+
+
+def _log_token_expired(exc: Exception):
+    print(f'[youtube] saved authorisation rejected ({exc.__class__.__name__}). '
+          f'{TOKEN_EXPIRED_HINT}', flush=True)
+
+
 def get_youtube_service(require_manage: bool = False):
     """Return an authenticated YouTube API service object.
 
@@ -58,15 +75,34 @@ def get_youtube_service(require_manage: bool = False):
         creds = None          # force the consent screen
 
     if not creds or not creds.valid:
+        refreshed = False
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
+            # A refresh token is not forever. Google expires them after seven
+            # days while the OAuth consent screen is still in "Testing", and
+            # revokes them if the password changes or access is withdrawn.
+            # When that happens the only cure is to ask for consent again, so
+            # the dead token is discarded rather than reported as a failure.
+            try:
+                creds.refresh(Request())
+                refreshed = True
+            except RefreshError as exc:
+                creds = None
+                _log_token_expired(exc)
+
+        if not refreshed and not creds:
             if not os.path.exists(CLIENT_SECRETS_FILE):
                 raise FileNotFoundError(
                     'YouTube credentials not set up yet. '
                     'Drag your client_secrets.json file onto the setup box on the page, '
                     'or follow the on-screen instructions to create one.'
                 )
+            # Remove the stale token first: leaving it in place means a failed
+            # consent run is followed by the same refresh failure next time.
+            if os.path.exists(TOKEN_FILE):
+                try:
+                    os.unlink(TOKEN_FILE)
+                except OSError:
+                    pass
             flow = InstalledAppFlow.from_client_secrets_file(CLIENT_SECRETS_FILE, SCOPES)
             creds = flow.run_local_server(port=0)
 
@@ -350,7 +386,13 @@ def download_video(url: str, output_path: str, progress=None,
     video_id = extract_video_id(url)
     log(f'Downloading video {video_id}...')
 
-    dl_dir = tempfile.mkdtemp()
+    # Into the project's scratch directory, not the system temp one. A
+    # downloaded video is gigabytes and the system temp directory is usually
+    # on the system drive, which is the one most likely to be short of room --
+    # on this machine it filled completely and the download died with
+    # "No space left on device" while a roomy volume sat unused. scratch_dir()
+    # is where the rest of the pipeline already puts large files.
+    dl_dir = tempfile.mkdtemp(dir=paths.scratch_dir())
     template = os.path.join(dl_dir, 'video')
 
     # The audio track matters from v8 on: it carries payload that is in no

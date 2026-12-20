@@ -5,6 +5,9 @@ galois
 google-api-python-client
 google-auth-oauthlib
 google-auth-httplib2
-yt-dlp
+# YouTube answers stale yt-dlp with a bot check: the version pinned below
+# is the first that got past it here, and an older one fails outright
+# rather than degrading. Keep it current.
+yt-dlp>=2026.12.12
 imageio-ffmpeg
 cryptography

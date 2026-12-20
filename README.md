@@ -1189,22 +1189,42 @@ and every setting round-trips byte-identically. The format already
 records the parity in its header, so this is a per-archive choice and old
 videos keep decoding.
 
-**The default is not changed, and that is the point of the section.** What is
-missing is not the gain, which is measured above, but the risk, which cannot
-be measured locally. Two things are known about this channel and they say
-opposite-looking things:
+### What the channel actually did
 
-- an 8 MB round trip repaired 13.7% of its blocks, averaging 1.28 symbols
-  against a capacity of 20 — which looks like enormous headroom
-- one shard of a four-shard 1 GB upload came back with 533,893 of 1,248,917
-  blocks beyond repair
+The decoder records the whole correction histogram now, not just the mean, so
+this is measured rather than assumed. From a live round trip of an 8 MB
+archive off the real service (`bench/verify_live.py`):
 
-The mean says there is room to spare; the variance between videos says
-otherwise, and it is the variance that loses files. Cutting parity on the
-strength of the mean is the same reasoning that cost this project its v4
-format. The decoder now records the full correction histogram, not just the
-mean, so the question can be settled with evidence:
-`bench/bench_ecc.py --risk stats.json`.
+| symbols repaired | chunks | share |
+|---|---|---|
+| 0 | 33,678 | 86.2853% |
+| 1 | 4,156 | 10.6479% |
+| 2 | 960 | 2.4596% |
+| 3 | 186 | 0.4765% |
+| 4 | 33 | 0.0845% |
+| 5 | 8 | 0.0205% |
+| 6 | 8 | 0.0205% |
+| 7 | 1 | 0.0026% |
+| 8 | 1 | 0.0026% |
+
+5,353 of 39,031 chunks needed repair (13.7%),
+and the **worst chunk in the whole archive needed 8 symbols against a
+capacity of 20**. The tail falls off by roughly 4x per step, so
+extrapolating it (observed worst 8, tail ratio 0.231, extrapolated to 1 chunk in 5.9e+07) says **parity 28 would have covered this video**
+against the current 40.
+
+**The default stays at 40 anyway.** That is one video. The failure
+this project actually suffered was not a chunk in the tail of a well-behaved
+video -- it was a whole shard of a four-shard 1 GB upload coming back with
+533,893 of 1,248,917 blocks beyond repair, because YouTube transcoded that
+one video far harder than its three siblings. A histogram from a healthy
+video says nothing about how bad an unhealthy one gets, and it is the
+between-video variance that loses files.
+
+What would justify changing it: histograms from several videos, including
+large multi-shard ones, showing the worst case across videos rather than
+within one. The tooling for that is now in place -- every decode records it,
+and `bench/bench_ecc.py --risk stats.json` turns it into a number.
 
 ## A GPU is worth about 3.6x on the pixel stage
 
@@ -1282,6 +1302,74 @@ what survives, which is also why the chroma planes here are 960x540.
 
 ---
 
+# The download path, and keeping it working
+
+Downloading is the one part of this project that depends on something nobody
+here controls, and it broke twice in ways worth recording.
+
+**YouTube bot-checks stale yt-dlp.** Every request, on every player client,
+came back with "Sign in to confirm you're not a bot" -- including requests
+for the account's own unlisted videos. There is no option that avoids it. The
+cause was simply an old yt-dlp: the installed copy was four months behind, and
+YouTube's detection had moved on. Updating fixed it outright, so
+`requirements.txt` now asks for a minimum version rather than any version:
+
+```
+yt-dlp>=2026.12.12
+```
+
+This will recur. When downloads start failing with a bot check, update yt-dlp
+first; it is the fix far more often than anything clever. If an update is not
+enough, `VIDCOMPILER_COOKIES_FROM_BROWSER=chrome` lets yt-dlp present the
+browser's YouTube cookies, which is the documented remedy. It is off by
+default and never enabled silently, because it means reading a YouTube
+session out of a local browser profile.
+
+**Downloads went to the system temp directory.** On a machine whose system
+drive was full, a download died with "No space left on device" while a volume
+with 798 GB free sat unused. A downloaded video is gigabytes; it now goes to
+the same scratch directory as the rest of the pipeline, which the app already
+points at a roomy volume.
+
+## Verified against the live service
+
+```bash
+python bench/verify_live.py
+```
+
+Downloads a video this project uploaded earlier, decodes it, and checks the
+result against the SHA-256 recorded at upload time -- the only test that
+exercises YouTube's transcode, its delivery, yt-dlp, the muxing, the frame
+decode and the error correction together.
+
+```
+downloaded 21,670,916 bytes in 4.7s (37 Mbit/s)
+Header recovered from the video description.
+decoded in 1.5s -> 1 file(s)
+expected sha256 bba33f48...e738fe
+recovered       bba33f48...e738fe
+MATCH - the live round trip is intact
+```
+
+The same run confirms two things the rest of the documentation asserts: the
+delivered video is `yuv420p` (no alpha plane, 4:2:0 chroma), and the audio
+track now comes down with it, which archives that carry payload in the audio
+depend on.
+
+## Uploading needs re-authorising periodically
+
+Upload goes through the YouTube Data API, not yt-dlp, and has its own failure
+mode: `invalid_grant` when the saved refresh token is no longer accepted.
+Google expires refresh tokens after **seven days** while the OAuth consent
+screen is in "Testing", which is where it sits unless published.
+
+That used to surface as a raw `RefreshError`. It now discards the dead token
+and opens the consent screen instead, so the cure is to sign in again when
+the browser appears. Publishing the consent screen, or adding your own
+address under "Test users" in the Google Cloud console, stops it recurring.
+
+---
+
 # Tests
 
 ```bash
@@ -1311,6 +1399,7 @@ Two heavier runs sit outside `run_all.py`, because they take minutes rather than
 |---|---|
 | `bench/test_explorer_sizes.py` | The explorer over real HTTP at 1 MB - 1 GB: upload, index, playlist, fetch, decrypt, download, SHA-256 |
 | `bench/bench_matrix.py` | File types and sizes, every row a verified round trip |
+| `bench/verify_live.py` | A real download and decode off YouTube, checked against the hash recorded at upload |
 | `bench/bench_ecc.py` | Payload gained at each parity setting, each verified byte-identical |
 | `bench/bench_cuda.py` | The pixel kernel on the GPU against the CPU core, transfers counted |
 | `bench/bench_audio_qam.py` | QAM against FSK through a real AAC round trip |

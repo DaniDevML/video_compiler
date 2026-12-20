@@ -181,7 +181,7 @@ def main():
         print('  save video_decoder.LAST_CORRECTION_STATS to JSON, and pass')
         print('  it with --risk.')
 
-    json.dump(out, open(RESULTS, 'w'), indent=2)
+    json.dump(out, open(RESULTS, 'w'), indent=2, default=str)
     print(f'\nWrote {RESULTS}')
     return 0 if all(r['ok'] for r in out['gain']) else 1
 
