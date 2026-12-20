@@ -1197,20 +1197,19 @@ archive off the real service (`bench/verify_live.py`):
 
 | symbols repaired | chunks | share |
 |---|---|---|
-| 0 | 33,678 | 86.2853% |
-| 1 | 4,156 | 10.6479% |
-| 2 | 960 | 2.4596% |
-| 3 | 186 | 0.4765% |
-| 4 | 33 | 0.0845% |
-| 5 | 8 | 0.0205% |
-| 6 | 8 | 0.0205% |
-| 7 | 1 | 0.0026% |
-| 8 | 1 | 0.0026% |
+| 0 | 34,288 | 87.7941% |
+| 1 | 3,720 | 9.5250% |
+| 2 | 860 | 2.2020% |
+| 3 | 153 | 0.3918% |
+| 4 | 25 | 0.0640% |
+| 5 | 4 | 0.0102% |
+| 6 | 3 | 0.0077% |
+| 7 | 2 | 0.0051% |
 
-5,353 of 39,031 chunks needed repair (13.7%),
-and the **worst chunk in the whole archive needed 8 symbols against a
+4,767 of 39,055 chunks needed repair (12.2%),
+and the **worst chunk in the whole archive needed 7 symbols against a
 capacity of 20**. The tail falls off by roughly 4x per step, so
-extrapolating it (observed worst 8, tail ratio 0.231, extrapolated to 1 chunk in 5.9e+07) says **parity 28 would have covered this video**
+extrapolating it (observed worst 7, tail ratio 0.205, extrapolated to 1 chunk in 5.5e+07) says **parity 26 would have covered this video**
 against the current 40.
 
 **The default stays at 40 anyway.** That is one video. The failure
@@ -1325,6 +1324,23 @@ browser's YouTube cookies, which is the documented remedy. It is off by
 default and never enabled silently, because it means reading a YouTube
 session out of a local browser profile.
 
+**YouTube serves 1080p twice, and the wrong one is unreadable.** Many videos
+get both an AVC and an AV1 rendition at 1080p, and yt-dlp prefers AV1 --
+reasonably, since for ordinary video it looks better per bit. For this codec
+it is the wrong choice, and it fails silently rather than refusing. Measured
+on the same video, same archive:
+
+| rendition | size | result |
+|---|---|---|
+| **avc1 (137)** | 21.47 MB | decoded, SHA-256 matched — 4,767 of 39,055 blocks repaired, worst 7 symbols |
+| av01 (399) | 16.54 MB | **16,592 of 39,055 blocks beyond repair** |
+
+The frame format was chosen against AVC's transform. AV1 spends its bits
+differently and smooths exactly the block edges this depends on, so the
+download now asks for `vcodec^=avc1` rather than whatever is "best". This had
+nothing to do with the upload: the archive was fine, and the same video
+decodes perfectly once the right rendition is fetched.
+
 **Downloads went to the system temp directory.** On a machine whose system
 drive was full, a download died with "No space left on device" while a volume
 with 798 GB free sat unused. A downloaded video is gigabytes; it now goes to
@@ -1343,12 +1359,22 @@ exercises YouTube's transcode, its delivery, yt-dlp, the muxing, the frame
 decode and the error correction together.
 
 ```
-downloaded 21,670,916 bytes in 4.7s (37 Mbit/s)
+downloaded 21,474,277 bytes
 Header recovered from the video description.
-decoded in 1.5s -> 1 file(s)
+decoded in 2.9s -> 1 file(s)
 expected sha256 bba33f48...e738fe
 recovered       bba33f48...e738fe
 MATCH - the live round trip is intact
+```
+
+And the whole loop, upload included, with `python bench/bench_youtube.py 8`:
+
+```
+uploaded in 17.1s (12.4 Mbit/s) -> https://www.youtube.com/watch?v=m-NYQ3_PQvU
+1080p ready after 26s (heights: [144, 240, 360, 480, 720, 1080])
+description sidecar present: True
+downloaded 20.54 MB in 4.1s (41.9 Mbit/s)
+decoded in 2.5s -> BYTES IDENTICAL
 ```
 
 The same run confirms two things the rest of the documentation asserts: the

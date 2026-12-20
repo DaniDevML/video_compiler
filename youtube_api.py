@@ -400,13 +400,28 @@ def download_video(url: str, output_path: str, progress=None,
     # Taking it is close to free -- an AAC track is ~128 kbit/s against a data
     # video's many Mbit/s, well under 1% of the transfer -- so it is always
     # requested and simply ignored by formats that do not use it.
+    # Insist on the H.264 rendition, not merely "the best 1080p".
+    #
+    # YouTube serves 1080p twice for many videos -- AVC and AV1 -- and yt-dlp
+    # ranks AV1 higher because for ordinary video it looks better per bit.
+    # For this codec it is the wrong choice and a silent one: measured on the
+    # same video, the AVC rendition (21.47 MB) decoded with 4,767 of 39,055
+    # blocks repaired and a worst case of 7 symbols, while the AV1 rendition
+    # (16.54 MB) left 16,592 blocks beyond repair. The frame format was chosen
+    # against AVC's transform; AV1 spends its bits differently and flattens
+    # exactly the block edges this depends on.
+    avc = '[vcodec^=avc1]'
     if want_audio:
-        fmt = ('bestvideo[height=1080][ext=mp4]+bestaudio[ext=m4a]/'
-               'bestvideo[height=1080]+bestaudio/'
-               'bestvideo[ext=mp4]+bestaudio/bestvideo+bestaudio/best')
+        fmt = (f'bestvideo[height=1080]{avc}+bestaudio[ext=m4a]/'
+               f'bestvideo[height=1080]{avc}+bestaudio/'
+               f'bestvideo[height>=1080]{avc}+bestaudio/'
+               f'bestvideo[height=1080][ext=mp4]+bestaudio/'
+               f'bestvideo[height=1080]+bestaudio/bestvideo+bestaudio/best')
     else:
-        fmt = ('bestvideo[height=1080][ext=mp4]/bestvideo[height=1080]/'
-               'bestvideo[ext=mp4]/bestvideo')
+        fmt = (f'bestvideo[height=1080]{avc}/'
+               f'bestvideo[height>=1080]{avc}/'
+               f'bestvideo[height=1080][ext=mp4]/bestvideo[height=1080]/'
+               f'bestvideo[ext=mp4]/bestvideo')
 
     opts = {'format': fmt,
             'outtmpl': template + '.%(ext)s',
