@@ -1,10 +1,11 @@
 # video_codec.py — Shared codec constants and batch-vectorised encode/decode primitives.
 #
-# v4 format improvements over v3:
-#   • 3 bits per pixel on the Y (luma) plane  → 8 gray levels (gap ≈ 36, above ±15 noise)
-#   • 2 bits per pixel on Cb/Cr (chroma) planes → 4 levels (gap = 85)
-#   • 1.6× more data per frame (64,080 bytes vs 40,140)
-#   • Backward-compatible: decoder handles VIDCMPR4, VIDCMPR3, and VIDCMPR2
+# Two header forms are written and read, distinguished by their magic:
+#   • VIDCMPR5  — bits per block, so a plane's level count is a power of two
+#   • VIDCMPR8  — an explicit level count per plane, which is what lets luma
+#                  run at 3 levels; see MAGIC_LEVELS below
+# Both record the profile, so a video decodes at whatever density it was
+# written with. No other magic is accepted.
 
 import math
 import struct

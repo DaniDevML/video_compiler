@@ -18,44 +18,14 @@
   <img src="https://img.shields.io/badge/docker-portable-2496ED?logo=docker&logoColor=white" alt="Docker">
   <img src="https://img.shields.io/badge/crypto-AES--256--GCM-16A34A" alt="AES-256-GCM">
   <img src="https://img.shields.io/badge/pipeline-5%20GB%20verified%20locally-0E7490" alt="5 GB verified locally">
-  <img src="https://img.shields.io/badge/v8-166%2C540%20B%2Fframe-7C3AED" alt="166,540 bytes per frame">
+  <img src="https://img.shields.io/badge/max%20density-166%2C540%20B%2Fframe-7C3AED" alt="166,540 bytes per frame">
   <img src="https://img.shields.io/badge/core-Rust-CE422B?logo=rust&logoColor=white" alt="Rust core">
   <img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="GPL-3.0 License">
 </p>
 
-**Contents** — [History](#one-branch-and-what-came-before) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Usage](#usage) · [Technical specs](#technical-specs) · [Performance](#performance) · [The v5 format](#the-v5-format-and-why-v4-had-to-change) · [Parallel shards](#parallel-shards) · [v7: one link](#v7-one-link-not-many) · [The file explorer](#the-file-explorer) · [Encryption](#encryption) · [v8](#v8-more-levels-per-block-and-a-soundtrack-that-carries-data) · [Benchmarks](#benchmarks-by-file-type-and-size) · [Rust core](#the-compute-core-is-rust) · [Tests](#tests) · [License](#license)
+**Contents** — [How it works](#how-it-works) · [Quick start](#quick-start) · [Usage](#usage) · [Technical specs](#technical-specs) · [Performance](#performance) · [Frame format](#how-the-frame-format-was-chosen) · [Parallel shards](#parallel-shards) · [One link](#one-link-not-many) · [The file explorer](#the-file-explorer) · [Encryption](#encryption) · [Max density](#the-max-density-profile-and-payload-in-the-audio-track) · [Benchmarks](#benchmarks-by-file-type-and-size) · [Rust core](#the-compute-core-is-rust) · [Tests](#tests) · [License](#license)
 
 ---
-
-## One branch, and what came before
-
-Everything lives on `dev`. It carries the whole pipeline: the v5 frame
-format with the denser v8 profile selectable, sharding and playlists, the
-file explorer with encryption, Docker, and a Rust compute core.
-
-It did not start that way. The project ran as seven branches while the
-format was being worked out, and they were collapsed into `dev` with every
-one of them as a parent, so all 58 commits are still reachable and nothing
-was thrown away. Each old tip also keeps a tag:
-
-| tag | what it was |
-|---|---|
-| `archive/dev`, `archive/optimization-v2` | the v3 codec, never measured against YouTube |
-| `archive/optimization-v3` | the v4 density experiment, which lost data on the real service |
-| `archive/v5-max-throughput` | the first format chosen from real round trips |
-| `archive/v6-parallel` | sharding across concurrent uploads |
-| `archive/v7-playlists` | one playlist link, Docker |
-| `archive/file_explorer` | file manager, AES-256-GCM before upload |
-| `archive/v8-dense-audio` | 3 luma levels, payload in the audio track |
-
-```bash
-git log --oneline archive/optimization-v3     # the format that failed
-```
-
-That history is worth keeping because the project's central lesson came out
-of it: **v4 passed every local test and lost its data on the real service.**
-Local simulation does not settle a format question here, and every format
-decision since has been made from a real upload.
 
 ## What it can and cannot do
 
@@ -63,7 +33,8 @@ decision since has been made from a real upload.
 
 - Store any file in YouTube videos and get it back byte-identical, verified
   by real upload and download at 8 MB, 64 MB, 256 MB and 1 GB.
-- Carry 56,100 bytes per frame by default, or 166,540 with the v8 profile.
+- Carry 56,100 bytes per frame by default, or 166,540 with the max-density
+  profile.
 - Encrypt before anything leaves the machine, so YouTube holds neither your
   contents nor your filenames.
 - Present it all as a file manager that stores no file content locally — a
@@ -80,7 +51,8 @@ decision since has been made from a real upload.
   spends ~14% of its error-correction budget, and YouTube transcodes
   individual videos inconsistently — in one four-shard 1 GB run, one shard
   came back too damaged to repair. See *the error-correction margin*.
-- **Survive losing the audio track on v8**, where payload rides in it.
+- **Survive losing the audio track on the max-density profile**, where
+  payload rides in it.
 - **Serve more than one person.** The index is unauthenticated and assumes
   the localhost or private-network deployment the rest of the project does.
 - **Get around YouTube's daily upload allowance**, which counts videos.
@@ -96,7 +68,7 @@ Files  ←  untar   ←  RS error correction ←  YUV pixel decoding ←  H.264 
 1. **Archive** — Input files are packed into a `.tar.gz` archive with CRC-32 integrity check.
 2. **Encryption** *(optional)* — The archive is sealed with AES-256-GCM under a passphrase, before anything leaves the machine. See *Encryption* below.
 3. **Error Correction** — The archive is split into 215-byte chunks, each protected with 40 bytes of Reed-Solomon parity (RS(255, 215)).
-4. **Pixel Encoding** — Corrected data is written into YUV 4:2:0 frames: 2 bits per 4x4 block on the Y plane and 3 bits per 4x4 block on the Cb/Cr chroma planes. The split is deliberate and measured — see *The v5 format* below.
+4. **Pixel Encoding** — Corrected data is written into YUV 4:2:0 frames: 2 bits per 4x4 block on the Y plane and 3 bits per 4x4 block on the Cb/Cr chroma planes. The split is deliberate and measured — see *How the frame format was chosen* below.
 5. **Video Encoding** — Frames are piped to ffmpeg as raw YUV and encoded to H.264 with hardware acceleration (NVENC / QSV / AMF) or software fallback (libx264).
 6. **Side channels** — A copy of the header goes into the audio track as FSK tones *and* into the video description, so the decoder can recover the archive parameters three independent ways.
 7. **Upload** — The video is uploaded to YouTube as unlisted via the Data API v3.
@@ -110,7 +82,6 @@ Decoding reverses the pipeline: download → extract raw frames → decode pixel
 - **Three independent header channels** — pixels, FSK audio, and the video description
 - **Sharding across videos** — archives larger than one video split automatically, and parallel uploads run 2.1x faster than a single stream
 - **Selectable density** — a `Profile` sets block size and bits per block independently per plane; the header records both, so any profile decodes
-- **Backward compatible** — decodes v4 (`VIDCMPR4`), v3 (`VIDCMPR3`), and legacy v2 (`VIDCMPR2`) videos
 - **Single executable** — one double-click starts the server and opens the app; no Python, ffmpeg or compiler needed
 - **File manager** — folders, upload, preview, download, rename, move, search; the bytes are on YouTube, the index is a few hundred kilobytes
 - **Encryption before upload** — AES-256-GCM with scrypt key derivation, so YouTube holds neither your contents nor your filenames
@@ -328,37 +299,6 @@ reproduce.
 Python 3.11, ffmpeg 2026-01-14. Payloads are incompressible random bytes — the
 worst case, since gzip cannot shrink them before encoding.
 
-## End-to-end: v4 vs v5
-
-`bench/bench_e2e.py`, best of 2–3 runs, byte-identity verified by SHA-256 on
-every run.
-
-> These figures were taken while v5 still used v4's 64,200 B/frame geometry, so
-> they isolate the *engineering* changes (pixel engine, quantiser, decode
-> architecture) from the later format change. The format now carries 56,100 B
-> per frame, which shifts the absolute times and the video size a little; the
-> real-YouTube table above is the current end-to-end reference.
-
-| Payload | | encode | decode | uploaded video |
-|---|---|---|---|---|
-| **4 MB** | v4 | 1.21 s | 2.51 s | 23.67 MB |
-| | v5 | **0.75 s** | **0.75 s** | **12.45 MB** |
-| | | 1.61x | 3.35x | 1.90x smaller |
-| **8 MB** | v4 | 2.17 s | 3.92 s | 47.37 MB |
-| | v5 | **1.21 s** | **1.17 s** | **24.90 MB** |
-| | | 1.79x | 3.35x | 1.90x smaller |
-| **16 MB** | v4 | 4.19 s | 7.20 s | 94.72 MB |
-| | v5 | **2.14 s** | **1.96 s** | **49.77 MB** |
-| | | 1.96x | 3.67x | 1.90x smaller |
-
-In throughput terms at 16 MB: encode went from 4.00 to 7.82 MB/s, decode from
-2.33 to 8.57 MB/s.
-
-**The 1.90x size reduction is the number that matters most in practice.** Real
-upload and download time is network-bound, not CPU-bound: on a 20 Mbit/s
-uplink, the 8 MB case spends ~19 s uploading under v4 against ~10 s under v5,
-which dwarfs the ~1 s of encode time either way.
-
 ## Real YouTube round trips
 
 `bench/bench_youtube.py` runs the whole thing against the live service: encode,
@@ -383,8 +323,8 @@ is the only measurement that actually proves the format works.
 | 256 MB | 808 MB | 369 s @ 18.4 Mbit/s | 91 s | 30.6 s | **38.8 s** | identical |
 | **1 GB** | **3.38 GB** | **1441 s @ 18.8 Mbit/s** | 246 s | 149 s | **156.5 s** | **identical** |
 
-\* the 64 MB decode predates the native Reed-Solomon decoder. Re-measured on
-the same 256 MB video, decode went from **1252 s to 38.8 s — 32x faster**.
+\* the 64 MB decode ran on the pure-Python Reed-Solomon fallback rather than
+the native library; see *Reed-Solomon* below for the gap between them.
 
 A 1 GB archive becomes an 11-minute 1080p video. Note that puts a ceiling on a
 single video: YouTube caps unverified accounts at 15 minutes, which at this
@@ -395,10 +335,10 @@ upload. It re-encodes everything, which is why the upload quantiser can be
 raised at all, and why a format has to be validated against the service rather
 than against our own encoder.
 
-**How hard error correction works.** The decoder records it: on the 8 MB round
-trip, 5,353 of 39,031 blocks needed repair (13.71%), averaging 1.28 corrected
-symbols each against a per-block capacity of 20. Healthy, but the tail matters
-— see the quantiser note below.
+**How hard error correction works.** The decoder records it: on an 8 MB round
+trip, 4,767 of 39,055 blocks needed repair (12.2%), averaging just over one
+corrected symbol each against a per-block capacity of 20. Healthy, but the tail
+matters — see the quantiser note below.
 
 ### The upload quantiser has a cliff
 
@@ -442,46 +382,44 @@ same 13.7%, which looked fine in isolation).
 **The measured fix is `PROFILE_ROBUST`** (Y 4px/2bpp + C 2px/2bpp). Probe 3
 put it at a 4.3e-07 bit error rate against the default's 1.1e-05 — 25x the
 margin — while also carrying 1.7x more per frame, at about 35% more uploaded
-bytes. That trade was rejected when upload was serial and one stream cost
-24 minutes per gigabyte; with shards uploading concurrently it looks very
-different. Switching the default needs its own round-trip validation, which is
-why this is written down rather than already done.
+bytes. Those extra bytes are the whole cost, and with shards uploading
+concurrently they buy back most of the time they take. Switching the default
+needs its own round-trip validation, which is why this is written down rather
+than already done.
 
 Until then, treat multi-hundred-megabyte uploads on the default profile as
 needing verification after the fact, not as guaranteed.
 
-## Where the gains came from
+## How the hot paths are built
 
-### Pixel engine — 4.2x encode, 13.2x decode
+### Pixel engine
 
-`bench/bench_pixel.py`. Both the old and new C engines are compiled here with
-the same `gcc -O3 -march=native`, so this is a like-for-like comparison of the
-code rather than of compilers.
+`bench/bench_pixel.py`, compiled with `gcc -O3 -march=native`. The native
+engine is what ships; the NumPy path is the fallback when no compiler is
+available:
 
 | Engine | encode | decode |
 |---|---|---|
 | NumPy fallback | 4.9 MB/s | 5.7 MB/s |
-| v4 C (single-threaded, byte-per-bit) | 25.4 MB/s | 18.5 MB/s |
-| v5 C (threaded, byte-per-bit) | 95.2 MB/s | 191.3 MB/s |
-| **v5 C (threaded, packed bits)** | **107.8 MB/s** | **244.4 MB/s** |
+| **C native (threaded, packed bits)** | **107.8 MB/s** | **244.4 MB/s** |
 
-Three changes: the loops are parallelised across frames with OpenMP; block
-rows are built once and replicated with 64-bit stores instead of filling
-byte-at-a-time; and the payload is read as packed bits rather than one byte per
-bit, which removes an 8x intermediate array (75 MB for an 8 MB payload) from
-both sides of the pipeline.
+Three things account for the gap. The loops are parallelised across frames with
+OpenMP; block rows are built once and replicated with 64-bit stores rather than
+filled byte-at-a-time; and the payload is read as packed bits rather than one
+byte per bit, which keeps an 8x intermediate array (75 MB for an 8 MB payload)
+out of both sides of the pipeline entirely.
 
-### Upload size — 1.90x smaller, for free
+### Upload quantiser
 
-`bench/bench_upload_preset.py`, `bench/sweep_upload_qp.py`. The v4 pipeline
-uploaded at `qp 18`. The encoded blocks are flat by construction, so a much
-coarser quantiser still reproduces them exactly:
+`bench/bench_upload_preset.py`, `bench/sweep_upload_qp.py`. The encoded blocks
+are flat by construction, so a coarse quantiser still reproduces them exactly,
+and a coarser upload is a smaller upload for nothing:
 
 | upload setting | expansion | bit errors |
 |---|---|---|
-| qp 18 (v4 default) | 4.76x | 0 |
+| qp 18 | 4.76x | 0 |
 | qp 34 | 3.27x | 0 |
-| **qp 44 (v5)** | **2.50x** | **0** |
+| **qp 44** (shipping) | **2.50x** | **0** |
 | qp 47 | 2.30x | 1.7e-05 |
 | qp 50 | 2.16x | 5.9e-04 |
 
@@ -493,17 +431,17 @@ re-encodes from scratch regardless of how carefully we encoded it.
 The low-latency NVENC presets (`llhp`) also encode this content at the same
 size but noticeably faster than the default preset.
 
-### Decode architecture — 3.4x
+### Decode architecture
 
-Profiling (`bench/profile_decode.py`) showed decode was 94% ffmpeg and only
-1.4% pixel work, because the video was being **fully decoded twice** — once to
-detect the format and once to read the payload — with ~490 MB of raw YUV staged
-to disk each time. Three fixes:
+Profiling (`bench/profile_decode.py`) puts decode at 94% ffmpeg and only 1.4%
+pixel work, so the shape of the ffmpeg invocation is what decides the time.
+Four things follow from that:
 
-- **Detect on a prefix.** Format detection now decodes only the first 16
-  frames instead of the entire video.
-- **Stream instead of staging.** Frames are piped straight from ffmpeg rather
-  than written to a temp file and read back.
+- **Detect on a prefix.** Format detection decodes only the first 16 frames,
+  not the whole video.
+- **Stream instead of staging.** Frames are piped straight out of ffmpeg
+  rather than written to a temp file and read back — staging a 1080p archive
+  costs ~490 MB of raw YUV written and re-read for nothing.
 - **Drop CUDA, drop the scale filter.** Measured on this machine
   (`bench/bench_decode_cmd.py`): CPU decode runs at 250 fps against 142 fps
   with `-hwaccel cuda`, because hwaccel has to copy every frame back over PCIe
@@ -513,7 +451,7 @@ to disk each time. Three fixes:
   size sets how long ffmpeg sits blocked on a full pipe. 158 fps at 4 frames
   per batch against 62 at 32 and 34 at 64.
 
-### Reed-Solomon — 55x decode, 3x encode
+### Reed-Solomon
 
 `bench/bench_rs.py`, `bench/test_rs_native.py`. `native/rs.c` implements the
 same code galois does — table-driven GF(2^8), syndromes, Berlekamp-Massey,
@@ -524,14 +462,14 @@ Chien search, Forney — parallelised across chunks.
 | decode | 0.8 MB/s | **44.2 MB/s** | 55x |
 | encode | 52 MB/s | **153 MB/s** | 3x |
 
-This is the single largest win in the project, because decode is where the
-time actually went. Off YouTube the payload always carries some errors, so the
-cheap path (strip parity, check CRC) never fires on a large archive and every
-block goes through correction. Measured on the same 256 MB video: **1252 s
-before, 38.8 s after**.
+This matters more than any other stage, because decode is where the time
+actually goes. Off YouTube the payload always carries some errors, so the cheap
+path (strip parity, check CRC) never fires on a large archive and every block
+goes through correction. On a 256 MB video that is the difference between
+**1252 s and 38.8 s**.
 
-Matching galois bit-for-bit matters, since existing videos were encoded with
-it. `bench/test_rs_native.py` checks agreement at every error count from zero
+Matching galois bit-for-bit matters, since it is the fallback and the two have
+to agree on any archive. `bench/test_rs_native.py` checks agreement at every error count from zero
 to the correction limit, past it, and on burst patterns, and confirms an
 uncorrectable block is *reported* rather than silently returned as wrong bytes.
 galois remains the fallback when the C library is unavailable.
@@ -540,13 +478,12 @@ galois remains the fallback when the C library is unavailable.
 
 # How the frame format was chosen
 
-**The v4 format did not survive YouTube.** A real 8 MB round trip failed its
-integrity check after error correction. This was not a marginal failure: the
-luma plane came back with a 3.6e-02 bit error rate, far past what RS can
-repair. v4 had only ever been validated against our own encoder, which
-reproduces the blocks exactly and therefore proves nothing about the service.
+**The format is chosen from real uploads, not from local tests.** Our own
+encoder reproduces the blocks exactly, so a clean local round trip proves
+nothing whatever about what YouTube will do to them — and the densities that
+look best locally are among the ones the service destroys.
 
-Three probe uploads then measured the real channel. Each test video is built
+Three probe uploads measured the real channel. Each test video is built
 from consecutive segments modulated at different densities, so a single round
 trip measures a whole ladder (`bench/diag_youtube_formats.py`).
 
@@ -557,14 +494,15 @@ trip measures a whole ladder (`bench/diag_youtube_formats.py`).
 | Y 8px/2bpp + C 8px/1bpp | 9,930 | 0 | 0 | 0 | 0 |
 | Y 4px/1bpp + C 4px/1bpp | 24,060 | 0 | 0 | 0 | 0 |
 | Y 4px/2bpp + C 4px/2bpp | 48,120 | 2.3e-05 | 3.4e-05 | 0 | 0 |
-| **Y 4px/3bpp + C 4px/2bpp** (v4) | **64,200** | **3.6e-02** | **4.8e-02** | 0 | 0 |
+| Y 4px/3bpp + C 4px/2bpp | 64,200 | **3.6e-02** | **4.8e-02** | 0 | 0 |
 | Y 4px/4bpp + C 4px/3bpp | 88,260 | 1.4e-01 | 1.9e-01 | 0 | 0 |
 
 Two findings, neither of which the simulation predicted:
 
 1. **Chroma is far more robust than luma.** It came back *bit-perfect* at every
    density tried, up to 3 bits per block. Every failure above is a luma
-   failure. v4 broke for exactly one reason: 3 bpp on the Y plane.
+   failure, and every one of them comes down to the same thing: 3 or more
+   bits per block on the Y plane.
 2. **Luma needs contrast, not area.** 2x2 blocks at 1 bpp -- pure black and
    white -- returned zero errors, while 4x4 blocks at 3 bpp did not. What
    survives a transcode is the spacing between levels, not the size of a block.
@@ -589,8 +527,8 @@ under a second of CPU. So **the default optimises for total bytes**, and
 `PROFILE_DENSE` is exposed for the case where frame count is what matters --
 fitting a very large archive inside YouTube's per-video duration limit.
 
-The default carries 87% of v4's bytes per frame, uploads *smaller* per payload
-byte than v4 did, and unlike v4 it actually round-trips.
+The default is the setting this measured ladder puts comfortably inside the
+clean region on both planes, at the smallest upload of the three.
 
 ## Things that were tried and did not work
 
@@ -600,9 +538,9 @@ byte than v4 did, and unlike v4 it actually round-trips.
   (1.65e-01 fixed against 1.65e-01 adaptive) -- the damage is per-block
   information loss, not a correctable level shift.
 - **Trusting the simulation.** The local ffmpeg channel model in
-  `bench/channel.py` did correctly predict that v4 would fail, but for the
-  wrong reason: it mangles chroma, which the real service leaves untouched. It
-  is kept for fast iteration, but no format decision should rest on it.
+  `bench/channel.py` mangles chroma, which the real service leaves untouched,
+  so it is wrong about the one asymmetry the format is built on. It is kept
+  for fast iteration, but no format decision rests on it.
 
 ## The side channels, in proportion
 
@@ -618,15 +556,15 @@ capacity — and it is worth being precise about the scale:
 Their real value is redundancy and speed of decode:
 
 - **Video description.** YouTube stores it verbatim, making it the one
-  perfectly lossless channel available. v5 puts a base64 header there, so the
+  perfectly lossless channel available. A base64 header goes there, so the
   decoder learns the archive size, frame count and CRC without decoding and
   scanning any frames. Malformed or absent descriptions fall back cleanly.
-- **Audio track.** v4 wrote an FSK header copy but **nothing ever read it**,
-  and a length-framing bug made exact recovery impossible regardless — the
-  decoder could not distinguish payload from the zero padding added to fill the
-  last RS chunk. v5 fixes the framing, wires it in as a last-resort fallback,
-  and raises the symbol rate from 100 to 2,100 bps after verifying exact
-  recovery through a real AAC round-trip down to 64 kbps.
+- **Audio track.** An FSK copy of the header rides in the audio, read as a
+  last-resort fallback when both the description and the in-frame header are
+  gone. Its framing records the payload length explicitly, so the decoder can
+  tell payload from the zero padding that fills the last RS chunk — without
+  that length, exact recovery is impossible however clean the tones are. The
+  symbol rate is verified by a real AAC round trip down to 64 kbps.
 
 ---
 
@@ -681,7 +619,7 @@ pixel and Reed-Solomon stages already use every core, so extra shards just
 re-divide the same CPU. 1.26x encode, 1.18x decode — worth having, but the
 upload is where sharding actually pays.
 
-## The audio channel, now M-ary
+## The audio channel
 
 Each symbol is one of M tones carrying log2(M) bits. Three constraints
 interact: orthogonality needs tone spacing >= the symbol rate; AAC low-passes
@@ -699,14 +637,14 @@ through a real AAC 128k round trip (`bench/sweep_audio_mary.py`) agrees:
 | 8-FSK | 1,575/s | 4,725 bps | 448 B/s |
 | 2-FSK | 4,410/s | 4,410 bps | 430 B/s |
 
-4-FSK at 3,150 sym/s is the bandwidth-limited optimum — one symbol rate higher
-pushes the top tone past AAC's cutoff. **2.9x the previous binary setting.**
+4-FSK at 3,150 sym/s is the bandwidth-limited optimum — one symbol rate
+higher pushes the top tone past AAC's cutoff.
 
-That sweep also surfaced a bug: sections were modulated as a single bit stream,
-so whenever `BITS_PER_SYMBOL` did not divide a section length the payload began
-mid-symbol while the decoder read it at a symbol offset. Every 8-FSK
-configuration failed, which looked exactly like a channel limit. Each section
-is now modulated separately.
+Each section is modulated separately rather than as one continuous bit stream.
+Modulating them together means that whenever `BITS_PER_SYMBOL` does not divide
+a section length the payload begins mid-symbol while the decoder reads it at a
+symbol boundary, which fails in a way that looks exactly like a channel limit
+and is not one.
 
 Scale, honestly: 652 B/s against the pixel channel's 1.68 MB/s is **0.04% of
 total capacity**. The audio channel's value is redundancy — it carries a backup
@@ -716,9 +654,9 @@ header — not throughput.
 
 # One link, not many
 
-An archive split across several videos used to leave you holding a list of
-URLs, **every one of which is required** — lose one and the archive is gone.
-v7 collects them into an unlisted YouTube playlist and hands back a single
+An archive split across several videos means a list of URLs, **every one of
+which is required** — lose one and the archive is gone. They are collected
+into an unlisted YouTube playlist instead, and what comes back is a single
 link. The playlist also records the order, which is exactly what the decoder
 needs, so pasting that one link is enough:
 
@@ -731,8 +669,8 @@ no credentials at all — an unlisted playlist is readable by link, and requirin
 OAuth to read something the link already grants would be a poor trade.
 
 **Encoding a playlist does need a wider permission** than uploading: the
-`youtube` scope rather than `youtube.upload` alone. The first run after
-upgrading asks for it. If only the narrower grant is available the upload still
+`youtube` scope rather than `youtube.upload` alone, which the first run asks
+for. If only the narrower grant is available the upload still
 succeeds and the individual video links are returned instead, with a warning
 that all of them are needed.
 
@@ -744,31 +682,30 @@ order out.
 
 ## Faster archiving
 
-gzip on incompressible input is pure loss: it costs time and produces a file no
-smaller. The archive stage now samples a couple of megabytes first and skips
-compression when it will not help.
+gzip on incompressible input is pure loss: it costs time and produces a file
+no smaller. The archive stage samples a couple of megabytes first and skips
+compression when it will not help, which is worth about 28 seconds a gigabyte:
 
-| input | before | after |
+| input | archive throughput | |
 |---|---|---|
-| incompressible, 128 MB | 31.9 MB/s | **190.9 MB/s** |
-| compressible, 128 MB | — | 397 MB/s, archive 0.5% of input |
+| incompressible, 128 MB | **190.9 MB/s** | compression skipped |
+| incompressible, 128 MB | 31.9 MB/s | compression forced |
+| compressible, 128 MB | 397 MB/s | archive 0.5% of input |
 
-About 28 seconds off a gigabyte. Compressible input is unaffected — it still
-compresses, and the decoder accepts either form.
+Compressible input still compresses, and the decoder accepts either form.
 
 ## Uploads start before encoding finishes
 
-Encoding used to complete for every shard before the first upload began.
-Uploads now start the moment each shard is encoded, so the first one begins
-roughly 25 seconds in rather than 95.
+Each shard's upload starts the moment that shard is encoded, rather than
+waiting for the whole set. On a four-shard job the first upload begins roughly
+25 seconds in, and the link is saturated for all but the first of them.
 
 ---
 
 # The file explorer
 
-The rest of this project is a codec that hands you a URL. This branch puts a
-file manager in front of it, so the thing behaves like storage rather than
-like a tool.
+Underneath, this project is a codec that hands you a URL. A file manager sits
+in front of it, so the thing behaves like storage rather than like a tool.
 
 Upload a file and it appears in a listing with a name, a size and a date. Put
 it in a folder. Rename it. Search for it. Click it and it opens. None of which
@@ -939,12 +876,12 @@ not grow with file size.
 
 Two changes, both aimed at getting more out of the same video.
 
-## The format could only count in powers of two
+## Counting in levels, not bits
 
-Every version up to v7 described a block as *bits per block*. That is a
-severe restriction and it was never stated as one: a block can hold 2, 4, 8 or
-16 levels and nothing in between, because those are the only level counts a
-whole number of bits can address.
+Describing a block as *bits per block* is a severe restriction, and an easy one
+to carry without noticing: a block can hold 2, 4, 8 or 16 levels and nothing in
+between, because those are the only level counts a whole number of bits can
+address. The format records a **level count** instead.
 
 It matters because the real cliff does not land on a power of two. Measuring
 luma at 2x2 blocks against real YouTube:
@@ -956,13 +893,13 @@ luma at 2x2 blocks against real YouTube:
 | 4 | 85.0 | 2.000 | 4.5e-02 | fails |
 
 Two levels works perfectly and four is unusable — a 4.5e-02 error rate is
-thousands of times past what the code can repair. The old format had to pick
-one of those. **Three levels is clean and carries 58.5% more than two**, and
-it was simply not expressible before.
+thousands of times past what the code can repair. The cliff falls between them,
+where no power of two lands: **three levels is clean and carries 58.5% more
+than two.**
 
-Chroma got the same treatment and refused it: every non-power-of-two rung
-tried on chroma failed, so chroma stays at 4 levels. The two planes really do
-behave differently, which is the finding v5 was built on and it still holds.
+Chroma was offered the same treatment and refused it: every non-power-of-two
+rung tried on chroma failed, so chroma stays at 4 levels. The two planes really
+do behave differently, and every measurement here says so again.
 
 ### How it was measured
 
@@ -971,13 +908,12 @@ single plane's level count while the other plane is pinned to a setting
 already measured clean, so a failure is attributable to the rung that caused
 it. `bench/probe_levels.py` reproduces it.
 
-The local transcode simulator was no help at all here, and that is worth
+The local transcode simulator is no help at all here, and that is worth
 recording. It destroys settings that real YouTube carries **bit-perfectly** —
-it reported a 0.22 symbol error rate for luma at 2 levels, which the real
-service delivers with zero errors. It is far harsher than the thing it
-models, so it is marked as screening-only and every decision here rests on
-the upload. This project already learned the opposite failure once, when v4
-passed every local test and lost 3.6e-02 of its luma bits on the real service.
+it reports a 0.22 symbol error rate for luma at 2 levels, which the real
+service delivers with zero errors. It is far harsher than the thing it models,
+so it is marked screening-only and every decision here rests on the upload.
+It errs in both directions, too: on chroma it is far gentler than the service.
 
 ## Base-N packing, and why the groups are small
 
@@ -999,38 +935,39 @@ blocks is 516,480, which is 43,040 whole groups, and 43,040 x 19 bits is
 threaded encoder's guarantee that no two frames touch the same output byte
 survives untouched.
 
-**166,540 bytes per frame — 2.97x v7** — and the per-video ceiling rises from
-1.27 GB to **3.78 GB**, so a 3 GB file fits in one video where v7 needs three.
+That is **166,540 bytes per frame**, 2.97x the default profile, which puts the
+per-video ceiling at **3.78 GB** against the default's 1.27 GB — a 3 GB file
+fits inside a single video.
 
-## The audio track now carries payload
+## The audio track carries payload
 
-Before v8 the audio held one copy of the header and then went silent for the
-rest of the video. It now continues with real payload, so the sound covers
-the whole file and those bytes are not in the frames at all.
+The audio can do more than hold a copy of the header: it carries real payload
+for the length of the video, and those bytes are not in the frames at all.
 
 How much it is worth, honestly: **about 0.013% of the coded stream.** On a
 1 GB payload that is 132 KB out of a gigabyte. The audio channel runs at
 609 payload bytes/s against the pixel channel's 5 MB/s, and no amount of
 cleverness in the modulation changes that ratio by an order of magnitude.
 
-There is a second effect that pulls the wrong way, and it is a direct
-consequence of the other half of v8: **denser frames make the video shorter,
-and a shorter video has less audio.** For the same 60 MB payload the track
-holds 27,520 bytes under v7 and 8,815 under v8. Maximising pixel density and
+There is a second effect that pulls the wrong way, and it comes from the other
+half of this profile: **denser frames make the video shorter, and a shorter
+video has less audio.** For the same 60 MB payload the track holds 27,520 bytes
+at the default profile and 8,815 at max density. Maximising pixel density and
 maximising audio capacity are in tension.
 
 ### What it costs
 
-This is the part to weigh. Until v8 the audio was pure redundancy, and losing
-it cost nothing — the header has two other copies. Now those bytes exist
-nowhere else. A track that YouTube strips or mangles takes real data with it.
+This is the part to weigh. With payload off, the audio is pure redundancy and
+losing it costs nothing — the header has two other copies. With payload on,
+those bytes exist nowhere else, and a track that YouTube strips or mangles
+takes real data with it.
 
 The decoder is built to be loud about that rather than quietly returning a
 short archive: if the header says bytes are in the track and the track cannot
 be read, it raises and names the reason. `bench/test_max_profile.py` strips the audio
 from a finished video and requires the error.
 
-It is a switch. `audio_payload=False` restores the v7 behaviour, and
+It is a switch. `audio_payload=False` keeps the track as pure redundancy, and
 `AUDIO_PAYLOAD_DEFAULT` turns it off globally. Given it buys 0.013% and makes
 a redundant channel load-bearing, that switch exists for a reason.
 
@@ -1039,9 +976,9 @@ a redundant channel load-bearing, that switch exists for a reason.
 # Benchmarks by file type and size
 
 Everything below is measured on this machine with the Rust core, at the
-default v5 profile (56,100 bytes/frame), and every row is a
-full local round trip verified byte-identical by SHA-256. No upload is
-included; see *v8 against v7* for the transfer side.
+default profile (56,100 bytes/frame), and every row is a full local round trip
+verified byte-identical by SHA-256. No upload is included; see *Real YouTube
+round trips* for the transfer side.
 
 ```bash
 python bench/bench_matrix.py
@@ -1126,18 +1063,18 @@ an independent NumPy model and the Reed-Solomon comparison with `galois`.
 |---|---|---|---|
 | RS decode 20k chunks | 68.8 ms | 60.0 ms | **1.15x** |
 | RS encode 20k chunks | 27.3 ms | 25.1 ms | **1.09x** |
-| encode base-3 (v8) | 22.4 ms | 20.8 ms | **1.08x** |
-| decode base-3 (v8) | 25.0 ms | 24.8 ms | **1.01x** |
-| decode packed (v5) | 39.5 ms | 40.3 ms | **0.98x** |
+| encode base-3 | 22.4 ms | 20.8 ms | **1.08x** |
+| decode base-3 | 25.0 ms | 24.8 ms | **1.01x** |
+| decode packed | 39.5 ms | 40.3 ms | **0.98x** |
 | check_sync 24 frames | 20.2 ms | 20.7 ms | **0.98x** |
-| encode packed (v5) | 44.5 ms | 45.8 ms | **0.97x** |
+| encode packed | 44.5 ms | 45.8 ms | **0.97x** |
 
 ## What that means, honestly
 
 Rust is ahead on Reed-Solomon (1.15x on
 RS decode 20k chunks) and level with the C everywhere else — the slowest row is
-encode packed (v5) at 0.97x. This is not a transformation,
-and claiming one would be false.
+encode packed at 0.97x. This is not a transformation, and claiming one would be
+false.
 
 Two reasons it was never going to be. The C was already good: threaded,
 operating on packed bits, with hand-rolled 64-bit fills. And the pixel
@@ -1304,25 +1241,25 @@ what survives, which is also why the chroma planes here are 960x540.
 # The download path, and keeping it working
 
 Downloading is the one part of this project that depends on something nobody
-here controls, and it broke twice in ways worth recording.
+here controls. Three things about it are worth knowing before it fails on you.
 
-**YouTube bot-checks stale yt-dlp.** Every request, on every player client,
-came back with "Sign in to confirm you're not a bot" -- including requests
-for the account's own unlisted videos. There is no option that avoids it. The
-cause was simply an old yt-dlp: the installed copy was four months behind, and
-YouTube's detection had moved on. Updating fixed it outright, so
-`requirements.txt` now asks for a minimum version rather than any version:
+**YouTube bot-checks stale yt-dlp.** A yt-dlp that has fallen behind gets
+"Sign in to confirm you're not a bot" on every request, on every player
+client, including requests for the account's own unlisted videos -- and no
+option avoids it. `requirements.txt` therefore asks for a minimum version
+rather than any version:
 
 ```
 yt-dlp>=2026.12.12
 ```
 
-This will recur. When downloads start failing with a bot check, update yt-dlp
-first; it is the fix far more often than anything clever. If an update is not
-enough, `VIDCOMPILER_COOKIES_FROM_BROWSER=chrome` lets yt-dlp present the
-browser's YouTube cookies, which is the documented remedy. It is off by
-default and never enabled silently, because it means reading a YouTube
-session out of a local browser profile.
+Expect this to recur, because YouTube's detection keeps moving. When downloads
+start failing with a bot check, update yt-dlp first; it is the fix far more
+often than anything clever. If an update is not enough,
+`VIDCOMPILER_COOKIES_FROM_BROWSER=chrome` lets yt-dlp present the browser's
+YouTube cookies, which is the documented remedy. It is off by default and
+never enabled silently, because it means reading a YouTube session out of a
+local browser profile.
 
 **YouTube serves 1080p twice, and the wrong one is unreadable.** Many videos
 get both an AVC and an AV1 rendition at 1080p, and yt-dlp prefers AV1 --
@@ -1335,17 +1272,17 @@ on the same video, same archive:
 | **avc1 (137)** | 21.47 MB | decoded, SHA-256 matched — 4,767 of 39,055 blocks repaired, worst 7 symbols |
 | av01 (399) | 16.54 MB | **16,592 of 39,055 blocks beyond repair** |
 
-The frame format was chosen against AVC's transform. AV1 spends its bits
+The frame format is built against AVC's transform. AV1 spends its bits
 differently and smooths exactly the block edges this depends on, so the
-download now asks for `vcodec^=avc1` rather than whatever is "best". This had
-nothing to do with the upload: the archive was fine, and the same video
+download asks for `vcodec^=avc1` rather than whatever is "best". Note what this
+failure is not: the archive is fine and the upload is fine, and the same video
 decodes perfectly once the right rendition is fetched.
 
-**Downloads went to the system temp directory.** On a machine whose system
-drive was full, a download died with "No space left on device" while a volume
-with 798 GB free sat unused. A downloaded video is gigabytes; it now goes to
-the same scratch directory as the rest of the pipeline, which the app already
-points at a roomy volume.
+**Downloads land on the scratch volume, not the system drive.** A downloaded
+video is gigabytes, and the system drive is usually the one short of room --
+a download that fills it dies with "No space left on device" however much
+space another volume has. Downloads go to the same scratch directory as the
+rest of the pipeline, which `VIDCOMPILER_SCRATCH` points wherever you like.
 
 ## Verified against the live service
 
@@ -1377,10 +1314,10 @@ downloaded 20.54 MB in 4.1s (41.9 Mbit/s)
 decoded in 2.5s -> BYTES IDENTICAL
 ```
 
-The same run confirms two things the rest of the documentation asserts: the
+The same run confirms two things the rest of this document asserts: the
 delivered video is `yuv420p` (no alpha plane, 4:2:0 chroma), and the audio
-track now comes down with it, which archives that carry payload in the audio
-depend on.
+track comes down with it, which archives carrying payload in the audio depend
+on.
 
 ## Uploading needs re-authorising periodically
 
@@ -1389,10 +1326,10 @@ mode: `invalid_grant` when the saved refresh token is no longer accepted.
 Google expires refresh tokens after **seven days** while the OAuth consent
 screen is in "Testing", which is where it sits unless published.
 
-That used to surface as a raw `RefreshError`. It now discards the dead token
-and opens the consent screen instead, so the cure is to sign in again when
-the browser appears. Publishing the consent screen, or adding your own
-address under "Test users" in the Google Cloud console, stops it recurring.
+A rejected token is discarded and the consent screen opens instead of the
+error surfacing, so the cure is simply to sign in again when the browser
+appears. Publishing the consent screen, or adding your own address under
+"Test users" in the Google Cloud console, stops it recurring.
 
 ---
 
@@ -1438,32 +1375,6 @@ All fifteen suites pass, against both the Rust and the C core.
 The benchmark and sweep scripts (`bench_*.py`, `sweep_*.py`, `diag_*.py`,
 `profile_*.py`) are separate from the tests and reproduce every number in this
 README.
-
-## Version History
-
-| | v2 | v3 | v4 | v5 (v5/v6/v7/file_explorer) |
-|---|---|---|---|---|
-| Colour space | Grayscale | YUV 4:2:0 | YUV 4:2:0 | YUV 4:2:0 |
-| Bits per block | 1 | 2 Y / 1 C | 3 Y / 2 C | **2 Y / 3 C** |
-| Data per frame | 16,080 B | 40,140 B | 64,200 B | 56,100 B |
-| Survives real YouTube | untested | untested | **no** (3.6e-02 BER) | **yes** (1.1e-05) |
-| Format chosen by | — | — | local encoder only | **real round trips** |
-| Pixel engine | NumPy | C single-thread | C single-thread | C threaded, packed bits |
-| Reed-Solomon | galois | galois | galois | **native C (55x decode)** |
-| Upload quantiser | qp 18 | qp 18 | qp 18 | **qp 44** |
-| Decode passes | 2 | 2 | 2 | **1 (streamed)** |
-| Audio channel | — | header (never read) | header (never read) | **2,100 bps, read as fallback** |
-| Description channel | — | — | — | **header sidecar + shard manifest** |
-| Audio channel rate | — | 100 bps | 100 bps | **6,300 bps (4-FSK)** |
-| Multi-video sharding | — | — | — | **yes, parallel (2.1x upload)** |
-
-This branch adds no format change of its own — the file explorer and its
-encryption sit entirely above the codec, which is why a file stored here
-decodes with any build from v5 onward (given the passphrase).
-
-v5 carries 13% fewer bytes per frame than v4 and is the first version that
-actually round-trips through the service. `PROFILE_DENSE` carries 128,880 B per
-frame — 2.0x v4 — at roughly twice the uploaded size.
 
 ## License
 
